@@ -33,12 +33,18 @@
 #include "trim/trim.h"
 #include "temporal_resolution/temporalrule.h"
 #include "temporal_resolution/classicalrule.h"
+#include "loop_search/framesearch.h"
+#include "temporal_resolution/inductionrule.h"
 //#include "temporal_resolution/DFKrule.h"
 #include "temporalstat.h"
 #include "profile.h"
 #include "getopt/options.h"
 #include "modules.h"
 #include "interrupthandler.h"
+#include <algorithm>
+#include <set>
+#include <utility>
+#include <vector>
 
 namespace TemporalProver
 {
@@ -77,6 +83,24 @@ namespace TemporalProver
         {
             os << this->getClauseSet().getInternalStatistics();
             os << this->getStatistics();
+#ifdef TRP_HAVE_CADICAL
+            if (myFrameSearch)
+            {
+                myFrameSearch->outputStatistics(os);
+            }
+            if (myInduction)
+            {
+                myInduction->outputStatistics(os);
+            }
+            if (myInductionCandidates)
+            {
+                myInductionCandidates->outputStatistics(os);
+            }
+            if (myInductionAug)
+            {
+                myInductionAug->outputStatistics(os);
+            }
+#endif
         }
 
         // prints the profiling counters (--profile)
@@ -107,6 +131,29 @@ namespace TemporalProver
         // eventualities, so they are only made again after a change.
         std::unique_ptr<ClauseSet> myLoopSearchClauseSet;
         unsigned long myLoopSearchVersion = 0;
+#ifdef TRP_HAVE_CADICAL
+        // --loop-search=frames: the solver and the frames, kept for the
+        // whole search
+        std::unique_ptr<FrameSearch<ClauseSet>> myFrameSearch;
+
+        // --induction: the rule, kept for its statistics
+        std::unique_ptr<InductionRule<ClauseSet>> myInduction;
+        // --induction-candidates: the cheap application before the first
+        // saturation
+        std::unique_ptr<InductionRule<ClauseSet>> myInductionCandidates;
+        // --induction-aug: the application after augmentation
+        std::unique_ptr<InductionRule<ClauseSet>> myInductionAug;
+#endif
+        // eventuality literals (proposition, sign) whose frame search ran
+        // out of budget: breadth-first search for them from then on
+        std::set<std::pair<long, bool>> myGoalsBFS;
+        // the budget of relevant states for the next call of the frame
+        // search: --frames-budget, halved (down to 10, or to the option if
+        // that is less) whenever a call runs out of it, since goals of one problem tend to be alike
+        unsigned long myFramesBudget = 0;
+        // the eventuality a round of loop searches starts with (see
+        // --select-by=RR)
+        std::size_t myFirstEventuality = 0;
 
         ClauseSet&
         getLoopSearchClauseSet()
@@ -135,6 +182,44 @@ namespace TemporalProver
     {
         // first, trying to solve by pure step resolution
         ClauseSet::setMode(ClauseSet::normal);
+#ifdef TRP_HAVE_CADICAL
+        // the induction rule goes first: its invariants also prune the
+        // initial saturation
+        if (options.isInductionCandidates())
+        {
+            // The cheap form of the induction rule: the candidates are
+            // the literals that unit propagation derives from the initial
+            // and universal clauses; the largest subset I of them that is
+            // preserved by every step from a state of I is concluded
+            // (InductionRule::houdini). Sound as the rule itself: I holds
+            // initially and is inductive, and the final check confirms
+            // both for what is concluded.
+            myInductionCandidates.reset(new InductionRule<ClauseSet>());
+            std::vector<typename ClauseSet::UClause> invariants =
+                myInductionCandidates->apply(myClauseSet, options.getInductionBudget(), 1.0,
+                        false, false, true);
+            myInductionCandidates->release();
+            for (const typename ClauseSet::UClause& c : invariants)
+                myClauseSet.push_back(c);
+        }
+        if (options.isInduction())
+        {
+            // the induction rule: invariants of the initial states as
+            // universal clauses (the saturation below takes them in)
+            myInduction.reset(new InductionRule<ClauseSet>());
+            std::vector<typename ClauseSet::UClause> invariants =
+                myInduction->apply(myClauseSet, options.getInductionBudget(), 1.0);
+            myInduction->release();
+                                TRACE(tempresModule, {
+                                std::cerr << "induction rule:" << std::endl;
+                                for (const typename ClauseSet::UClause& c : invariants)
+                                    c.getInternalRep()->dump(std::cerr);
+                                std::cerr << std::endl;
+                                });
+            for (const typename ClauseSet::UClause& c : invariants)
+                myClauseSet.push_back(c);
+        }
+#endif
         Profiling::startPhase(Profiling::initialSaturation);
         std::pair<bool, bool> result = myClauseSet.saturate(options); // saturate 
                                                                // with step
@@ -150,6 +235,21 @@ namespace TemporalProver
                                 });
         // this fails.
         //
+        // --induction-aug: the eventuality literals, taken before the
+        // preprocessing, which may replace the eventuality clauses (dfk)
+        std::vector<typename ClauseSet::Literal> eventualityLiterals;
+        if (options.isInductionAug())
+        {
+            for (typename ClauseSet::const_e_iterator i = myClauseSet.eventuality_begin();
+                    i != myClauseSet.eventuality_end(); ++i)
+            {
+                eventualityLiterals.push_back(i->getEventuality());
+            }
+            std::sort(eventualityLiterals.begin(), eventualityLiterals.end());
+            eventualityLiterals.erase(
+                    std::unique(eventualityLiterals.begin(), eventualityLiterals.end()),
+                    eventualityLiterals.end());
+        }
         // Then, augmentation
         TemporalRule::preprocess(myClauseSet, options.getLoopConclusion());
                                 TRACE(tempresModule, {
@@ -169,6 +269,72 @@ namespace TemporalProver
 								myClauseSet.dump(std::cerr);
 								std::cerr << std::endl;
                                 });
+#ifdef TRP_HAVE_CADICAL
+        if (options.isInductionAug())
+        {
+            // The induction rule over the augmented vocabulary. The
+            // clause set now contains the augmentation clauses
+            //   D or l or w_l   and   not w_l or next(l or w_l),
+            // and the rule works on it exactly as before augmentation:
+            // it looks for a set I of clauses, now possibly with waiting
+            // literals, such that the initial and universal clauses imply
+            // I, and I with the universal and step clauses implies I at
+            // the next moment. Then I holds at every moment of every
+            // model of the current clause set, whatever its waiting
+            // literals do, so adding always(I) changes no model: the
+            // models of the augmented set are the canonical expansions
+            // of the models of the input and more, and all later
+            // reasoning (loop conclusions included) is about this set.
+            // Every clause concluded is checked again for both
+            // conditions by InductionRule::check, which names the
+            // premises: its certificate.
+            //
+            // What is new are the "pending or done" clauses w_l or m:
+            // they are facts about the initial states (so step resolution
+            // and loop search, which reason backwards, cannot find them)
+            // and about waiting literals (so the rule before augmentation
+            // cannot state them). Without them a loop for one
+            // eventuality splits on "pending or done" for every other
+            // one, which is exponential (schuppan/O2formula).
+            std::vector<typename InductionRule<ClauseSet>::Waiting> waiting;
+            if (options.isInductionAugPending())
+            {
+                for (const typename ClauseSet::Literal& l : eventualityLiterals)
+                {
+                    waiting.push_back(std::make_pair(l, TemporalRule::waitingLiteral(l)));
+                }
+            }
+            {
+                Profiling::startPhase(Profiling::initialSaturation);
+                myInductionAug.reset(new InductionRule<ClauseSet>());
+                std::vector<typename ClauseSet::UClause> invariants =
+                    myInductionAug->apply(myClauseSet, options.getInductionBudget(), 1.0,
+                            options.isInductionAugUnits(), true,
+                            options.isInductionAugPending(), waiting);
+                myInductionAug->release();
+                                TRACE(tempresModule, {
+                                std::cerr << "induction rule after augmentation:" << std::endl;
+                                for (const typename ClauseSet::UClause& c : invariants)
+                                    c.getInternalRep()->dump(std::cerr);
+                                std::cerr << std::endl;
+                                });
+                if (!invariants.empty())
+                {
+                    for (const typename ClauseSet::UClause& c : invariants)
+                        myClauseSet.push_back(c);
+                    result = myClauseSet.saturate(options);
+                }
+                Profiling::endPhase();
+                if (result.first)
+                    return true;
+            }
+        }
+        if (options.getLoopSearch() == LoopSearchMethod::frames)
+        {
+            myFrameSearch.reset(new FrameSearch<ClauseSet>(options.getFramesMaxK()));
+            myFramesBudget = options.getFramesBudget();
+        }
+#endif
         // main loop
         while(true)
         {
@@ -230,22 +396,94 @@ namespace TemporalProver
 
             }
 
-            for(typename ClauseSet::const_e_iterator i = ibegin;
-                    i != iend;
-                    ++i)
+            // frame search: one call per eventuality literal and round
+            std::set<std::pair<long, bool>> goalsDone;
+            // A round tries every eventuality once, starting with
+            // myFirstEventuality; it ends early (DFS) when one gives
+            // something new, and the search ends after a round in which
+            // none does.
+            const std::size_t numberOfEventualities = iend - ibegin;
+            for (std::size_t k = 0; k < numberOfEventualities; ++k)
             {
+                const std::size_t position =
+                    (myFirstEventuality + k) % numberOfEventualities;
+                const typename ClauseSet::const_e_iterator i = ibegin + position;
                 SignalHandling::processPending();
                 // pre-test on whether we want to find this loop
                 // if any of the literals in the list are not maximal,
                 // we do not need to consider this eventuality fule
                 // trying to find a loop in i->getEventuality()
                 const unsigned long resolventsBefore = resolventsSoFar();
-                Profiling::startLoopSearch();
-                LoopList loopList(getLoopSearchClauseSet(), i->getEventuality(), options);
-                bool loopExists = loopList.search();
-                Profiling::endLoopSearch(loopExists,
-                        loopExists ? loopList.end() - loopList.begin() : 0,
-                        resolventsSoFar() - resolventsBefore);
+                bool loopExists = false;
+                std::unique_ptr<LoopList> loopListOwner;
+                // certificates of the frame search, as loop clauses
+                std::vector<typename ClauseSet::UClause> frameLoop;
+                bool frames =
+                    (options.getLoopSearch() == LoopSearchMethod::frames);
+                const std::pair<long, bool> goalKey(
+                        static_cast<long>(i->getEventuality().getProposition().getId()),
+                        i->getEventuality().isPositive());
+                if (frames && myGoalsBFS.count(goalKey))
+                {
+                    frames = false;
+                }
+#ifdef TRP_HAVE_CADICAL
+                if (frames)
+                {
+                    const typename ClauseSet::Literal l = i->getEventuality();
+                    if (!goalsDone.insert(goalKey).second)
+                    {
+                        continue;
+                    }
+                    Profiling::startLoopSearch();
+                    myFrameSearch->sync(myClauseSet);
+                    bool complete = true;
+                    const unsigned long budgetRunOut =
+                        myFrameSearch->getStatistics().budgetRunOut;
+                    std::vector<std::vector<typename ClauseSet::Literal>> certificates =
+                        myFrameSearch->goal(l, TemporalRule::waitingLiteral(l),
+                                myFramesBudget, complete);
+                    if (myFrameSearch->getStatistics().budgetRunOut != budgetRunOut)
+                    {
+                        myFramesBudget = std::max(myFramesBudget / 2,
+                                std::min(myFramesBudget, 10ul));
+                    }
+                    if (!complete && certificates.empty())
+                    {
+                        // the budget or the cap on k ran out: breadth-first
+                        // search for every eventuality with this literal
+                        // from now on, starting with this one (the same
+                        // goal tends to run out again in later rounds)
+                        Profiling::endLoopSearch(false, 0,
+                                resolventsSoFar() - resolventsBefore);
+                        myGoalsBFS.insert(goalKey);
+                        frames = false;
+                    }
+                    else
+                    {
+                        // certificates found before the budget ran out are
+                        // certificates too
+                        for (const std::vector<typename ClauseSet::Literal>& c : certificates)
+                        {
+                            frameLoop.push_back(ClauseSet::make_uclause(
+                                        typename ClauseSet::LiteralList(c.begin(), c.end()),
+                                        "frame"));
+                        }
+                        loopExists = !certificates.empty();
+                        Profiling::endLoopSearch(loopExists, frameLoop.size(),
+                                resolventsSoFar() - resolventsBefore);
+                    }
+                }
+#endif
+                if (!frames)
+                {
+                    Profiling::startLoopSearch();
+                    loopListOwner.reset(new LoopList(getLoopSearchClauseSet(), i->getEventuality(), options));
+                    loopExists = loopListOwner->search();
+                    Profiling::endLoopSearch(loopExists,
+                            loopExists ? loopListOwner->end() - loopListOwner->begin() : 0,
+                            resolventsSoFar() - resolventsBefore);
+                }
 #ifdef COLLECT_STAT
                 myStatistics.addToLoopSearches(1);
                 if(loopExists)
@@ -254,14 +492,23 @@ namespace TemporalProver
                 }
 #endif // COLLECT_STAT
 TRACE(loopsearchModule, {
-								if (loopExists)
+								if (loopExists && frames)
+								{
+								std::cerr << "Certificates for eventuality literal ";
+								i->getEventuality().dump(std::cerr);
+								std::cerr << std::endl;
+								for (const typename ClauseSet::UClause& c : frameLoop)
+								    c.getInternalRep()->dump(std::cerr);
+								std::cerr << std::endl;
+								}
+								else if (loopExists)
 								{
 								std::cerr << "Loop found for eventuality literal " ;
 								i->getEventuality().dump(std::cerr);
 								std::cerr << std::endl;
 								std::cerr << "Loop:" << std::endl;
-								for (typename LoopList::const_iterator iii = loopList.begin();
-								         iii != loopList.end();
+								for (typename LoopList::const_iterator iii = loopListOwner->begin();
+								         iii != loopListOwner->end();
 								         ++iii)
 								    iii->getInternalRep()->dump(std::cerr);
 								std::cerr << std::endl;
@@ -276,8 +523,16 @@ TRACE(loopsearchModule, {
 });
                 if (loopExists)
                 {
-                    TemporalRule::generateResolvents(loopList.begin(), loopList.end(), *i, myClauseSet,
-                            options.getLoopConclusion());
+                    if (frames)
+                    {
+                        TemporalRule::generateResolvents(frameLoop.begin(), frameLoop.end(), *i, myClauseSet,
+                                options.getLoopConclusion());
+                    }
+                    else
+                    {
+                        TemporalRule::generateResolvents(loopListOwner->begin(), loopListOwner->end(), *i, myClauseSet,
+                                options.getLoopConclusion());
+                    }
 TRACE(tempresModule, {
 								std::cerr << "after temporal resolution application " << std::endl;
 								myClauseSet.dump(std::cerr);
@@ -300,6 +555,28 @@ TRACE(tempresModule, {
 #endif
                         return true;
                     }
+                    // --relevant-loops=candidates or lhs: a returned loop
+                    // clause has a single conclusion that no universal
+                    // clause subsumed, so it must have entered the clause
+                    // set (loopsearch.h, step 6)
+                    Assert(frames || result.second
+                            || (options.getRelevantLoops() != RelevantLoops::candidates
+                                && options.getRelevantLoops() != RelevantLoops::lhs),
+                            "relevant loop search: a loop added nothing new");
+                    if(frames && !result.second)
+                    {
+                        // cannot happen: the single conclusion of a
+                        // certificate is false at its source, a state of W
+                        // (Theorem goal, progress). If it does, the frame
+                        // search and the clause set disagree, and a round
+                        // that is quiet otherwise must not end in
+                        // "Satisfiable": breadth-first search decides this
+                        // goal from now on, in another round
+                        std::cerr << "Warning: frame search certificates added nothing new; "
+                                  << "using breadth-first search" << std::endl;
+                        myGoalsBFS.insert(goalKey);
+                        somethingNew = true;
+                    }
                     if(result.second) // no condradiction, but generated
                                       // clauses are not subsumed by old ones
                     {
@@ -307,6 +584,15 @@ TRACE(tempresModule, {
                         somethingNew = true;
                         if(options.isDFS())
                         {
+                            // --select-by=RR: the next round starts with
+                            // the eventuality after this one, not with
+                            // the first, whose search would most likely
+                            // just repeat the last round's
+                            if (options.isRoundRobin())
+                            {
+                                myFirstEventuality =
+                                    (position + 1) % numberOfEventualities;
+                            }
                             break;
                         }
                     }

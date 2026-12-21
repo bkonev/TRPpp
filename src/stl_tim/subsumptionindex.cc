@@ -311,7 +311,7 @@ namespace PropositionalProver
 
     unsigned int
     SubsumptionIndex::universalSubsumes(Clause::const_iterator startPosition,
-            const Clause::const_iterator endPosition) const
+            const Clause::const_iterator endPosition, PClause* found) const
     {
         if(startPosition == endPosition)
             return 0; // this part is empty
@@ -321,7 +321,7 @@ namespace PropositionalProver
         // one of its parts only and does not count here.
         // Types are compared directly: equality of attributes depends on
         // the operation mode.
-        const auto test = [](const std::list<PClause>& data) -> unsigned int
+        const auto test = [found](const std::list<PClause>& data) -> unsigned int
         {
             for (std::list<PClause>::const_iterator c = data.begin();
                     c != data.end(); ++c)
@@ -331,6 +331,10 @@ namespace PropositionalProver
                 if((type == Attribute::universal) ||
                         (type == Attribute::step_now))
                 {
+                    if (found)
+                    {
+                        *found = *c;
+                    }
                     return (*c)->getId();
                 }
             }

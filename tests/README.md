@@ -20,10 +20,18 @@ From the repository root:
 
 This will:
 
-- Re-run all tests with the same per-test timeouts used in the baseline
+- Re-run all tests with the same per-test timeouts used in the baseline, with
+  `--no-lasso` (so that the prover alone answers and the output is repeatable)
+  and with the search options pinned to their plainest values
 - Write a new snapshot to `tests/snapshot-YYYYMMDD-HHMMSS.jsonl`
 - Compare running times (Elapsed time lines)
 - Report mismatches excluding the `Elapsed time` line
+- Exit with status 1 if an answer differs. Mismatches in the counts alone do
+  not fail; if they are intended, replace the baseline by the new snapshot
+
+`JOBS=6 ./tests/compare.sh` runs six tests at a time (the times are then not
+comparable). `ring5.in` takes over a minute, and two tests run into their
+limit of 300 s.
 
 ## Notes
 
@@ -31,6 +39,25 @@ This will:
 
 ```sh
 make
+```
+
+## Regression inputs
+
+`regression_waiting_name_{1,2,3}.in` are satisfiable and were answered
+Unsatisfiable while the waiting literal of `p` was simply the symbol `w_p`
+(and that of `not p` the symbol `w_not_p`): an input proposition `w_p`, or
+the two eventuality literals `not p` and `not_p`, then shared one
+proposition. Their expected output is in the snapshot.
+
+## Options
+
+`options_check.sh` checks what the snapshot does not cover, in a few seconds:
+the answers with the newer search options, that each of them has an effect,
+refused options, the time limit, and what the lasso search prints. The checks
+that need CaDiCaL are skipped in a build without it.
+
+```sh
+./tests/options_check.sh             # or: options_check.sh <binary>
 ```
 
 ## LTL input

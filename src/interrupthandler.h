@@ -32,11 +32,31 @@
 #include <csignal>
 #include <cstdlib>
 #include <unistd.h>
+#include <atomic>
+#include <chrono>
+#include <thread>
 #include "prover/profile.h"
 
 namespace SignalHandling
 {
     using ProcessFn = void (*)(int);
+
+    // With the lasso search (unless --no-lasso) two threads may find the answer: the first one to set
+    // this flag reports and ends the program, the other one says nothing
+    inline std::atomic_flag& answered()
+    {
+        static std::atomic_flag flag = ATOMIC_FLAG_INIT;
+        return flag;
+    }
+
+    // for the thread that lost: wait for the other one to end the program
+    [[noreturn]] inline void waitForTheEnd()
+    {
+        while (true)
+        {
+            std::this_thread::sleep_for(std::chrono::hours(1));
+        }
+    }
 
     inline volatile sig_atomic_t& pendingSignal()
     {
@@ -153,6 +173,10 @@ HandleSIGINT<Timer, Prover>::processSignal(int signal)
     // --time-limit: report and stop (exit code 3)
     if (signal == SIGALRM && Profiling::counters().timeLimit)
     {
+        if (SignalHandling::answered().test_and_set())
+        {
+            SignalHandling::waitForTheEnd();
+        }
         ourPTimer->stop();
         std::cout << "Time limit reached" << std::endl;
         if (Profiling::counters().printStatistics)

@@ -66,8 +66,10 @@ namespace PropositionalProver
         void
         push_back(const PClause& pclause);
 
-        /*void
-        remove(const PClause& pclause);*/
+        // Removes a clause that is in Active. Recorded, like a deletion
+        // by backward subsumption.
+        void
+        remove(const PClause& pclause);
 
         // Changes whenever a clause is added or removed
         unsigned long
@@ -101,6 +103,17 @@ namespace PropositionalProver
         contradictsLeftHandSide(const PClause& clause) const
         {
             return mySubsumptionIndex.universalSubsumesStepNow(clause);
+        }
+
+        // Returns the number of a universal clause from Active all of
+        // whose literals are in the given range, or 0 (see
+        // SubsumptionIndex::universalSubsumesLiterals for the order)
+        unsigned int
+        universalSubsumesLiterals(Clause::const_iterator begin,
+                Clause::const_iterator end, PClause* found = 0) const
+        {
+            return mySubsumptionIndex.universalSubsumesLiterals(begin, end,
+                    found);
         }
 
         // Returns the number of a universal clause from Active that

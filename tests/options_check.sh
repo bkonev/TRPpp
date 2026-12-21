@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Checks of the options that the snapshot (compare.sh) does not cover.
+#   options_check.sh [binary]
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
+BIN="${1:-bin/trp++}"
+[[ -x "$BIN" ]] || { echo "ERROR: no binary at $BIN" >&2; exit 1; }
+failed=0 passed=0
+check() {   # name, expected, actual
+    if [[ "$2" == "$3" ]]; then passed=$((passed + 1))
+    else failed=$((failed + 1)); echo "FAILED $1: expected '$2', got '$3'"; fi
+}
+first() { "$BIN" "$@" 2>/dev/null | head -n 1; }
+# the number after a name in the output, e.g. "relevant-dropped"
+count() { local name=$1; shift; "$BIN" "$@" 2>/dev/null | sed -n "s/.*$name \([0-9][0-9]*\).*/\1/p" | head -n 1; }
+positive() { [[ "${1:-0}" -gt 0 ]] && echo yes || echo no; }
+status() { "$BIN" "$@" >/dev/null 2>&1; echo $?; }
+
+cadical=yes
+"$BIN" --lasso-only=1 tests/anatoli.in >/dev/null 2>&1 || cadical=no
+
+# refused: a short message on stderr, no answer on stdout, status 1
+for bad in "--relevant-loops=candidates --loop-conclusion=pair" \
+           "--loop-search=frames --loop-conclusion=dfk" \
+           "--induction-aug=nonsense" "--relevant-loops=nonsense" "extra-file"; do
+    check "refusal status ($bad)" 1 "$(status $bad tests/loop_search5.in)"
+    check "refusal prints no answer ($bad)" "" "$(first $bad tests/loop_search5.in)"
+done
+check "explicit off" Unsatisfiable \
+    "$(first --induction-aug=off --relevant-loops=off tests/loop_search5.in)"
+check "pair without the filter" Unsatisfiable \
+    "$(first --loop-conclusion=pair tests/loop_search5.in)"
+
+# the filter and the skipped search have an effect
+R="--no-lasso --profile --relevant-loops=candidates"
+check "candidates dropped" yes \
+    "$(positive "$(count relevant-dropped $R tests/regression_waiting_name_2.in)")"
+check "search skipped" yes \
+    "$(positive "$(count relevant-skipped-searches $R tests/regression_relevant_skip.in)")"
+
+check "time limit" "Time limit reached" "$(first --no-lasso --time-limit 1 tests/FO/5/ring5.in)"
+check "time limit status" 3 "$(status --no-lasso --time-limit 1 tests/FO/5/ring5.in)"
+
+ALL="-s RR --relevant-loops=candidates"
+if [[ $cadical == yes ]]; then
+    ALL="$ALL --induction-aug=pending"
+    check "pending-or-done concluded" yes \
+        "$(positive "$(count "pending-or-done concluded" --no-lasso --induction-aug=pending tests/loop_search5.in)")"
+    check "literals concluded" yes \
+        "$(positive "$(count "literals concluded" --no-lasso --induction-aug=pending tests/loop_search2.in)")"
+    check "lasso finds a model" Satisfiable "$(first --lasso-only 10 tests/anatoli.in)"
+    check "lasso without a model" Unknown "$(first --lasso-only 10 tests/loop_search5.in)"
+    check "lasso-only keeps the time limit" 3 \
+        "$(status --lasso-only 100000000 --time-limit 1 tests/loop_search5.in)"
+    check "time limit with the lasso" 3 "$(status --time-limit 1 tests/FO/5/ring5.in)"
+    # -r: the clause set is printed whatever the lasso search would find
+    check "-r prints the clause set" \
+        "$("$BIN" --no-lasso -r tests/anatoli.in | grep -vi '^Elapsed')" \
+        "$("$BIN" -r tests/anatoli.in | grep -vi '^Elapsed')"
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        check "one answer with the lasso" Satisfiable "$("$BIN" -q tests/anatoli.in)"
+    done
+else
+    check "induction refused without CaDiCaL" 1 "$(status --induction-aug=pending tests/loop_search5.in)"
+fi
+
+# the answers of the snapshot with all search options (not the slow tests)
+while IFS=$'\t' read -r test want; do
+    check "$ALL $test" "$want" "$(first --no-lasso --time-limit 120 $ALL "$test")"
+done < <(python3 - <<'PY'
+import json
+for line in open('tests/snapshot.jsonl'):
+    r = json.loads(line)
+    a = (r['stdout'].splitlines() or [''])[0].strip()
+    if a in ('Satisfiable', 'Unsatisfiable') and 'ring5' not in r['test']:
+        print(r['test'], a, sep='\t')
+PY
+)
+echo "passed $passed failed $failed (CaDiCaL: $cadical)"
+[[ $failed -eq 0 ]]

@@ -1,0 +1,9 @@
+and([
+or([a]),
+or([d]),
+always(or([not a, next(a)])),
+always(or([not a, next(p)])),
+always(or([not d, next(d)])),
+always(or([d, sometime(not p)])),
+always(or([sometime(not_p)])),
+always(or([sometime(not not_p)]))]).

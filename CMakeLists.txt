@@ -204,6 +204,37 @@ if(TRP_EXTRA_INCLUDE_DIR)
   target_include_directories(trp PRIVATE "${TRP_EXTRA_INCLUDE_DIR}")
 endif()
 
+# CaDiCaL 3 (optional): needed for the lasso search, the induction rule and
+# --loop-search=frames. Set CMAKE_PREFIX_PATH to the folder it is installed
+# in, or TRP_WITH_CADICAL=OFF to build without.
+option(TRP_WITH_CADICAL "Use CaDiCaL (lasso search, induction, frames) if it is found" ON)
+if(TRP_WITH_CADICAL)
+  find_path(CADICAL_INCLUDE_DIR cadical.hpp)
+  find_library(CADICAL_LIBRARY cadical)
+  if(CADICAL_INCLUDE_DIR AND CADICAL_LIBRARY)
+    # the headers of older versions lack these functions
+    file(STRINGS "${CADICAL_INCLUDE_DIR}/cadical.hpp" _TRP_CADICAL_API
+      REGEX "int declare_more_variables|int declare_one_more_variable|void constrain")
+    list(LENGTH _TRP_CADICAL_API _TRP_CADICAL_API_COUNT)
+    if(_TRP_CADICAL_API_COUNT LESS 3)
+      message(STATUS "CaDiCaL: ${CADICAL_LIBRARY} is too old (version 3 is needed)")
+      set(_TRP_CADICAL_OK FALSE)
+    else()
+      set(_TRP_CADICAL_OK TRUE)
+    endif()
+  else()
+    set(_TRP_CADICAL_OK FALSE)
+  endif()
+  if(_TRP_CADICAL_OK)
+    message(STATUS "CaDiCaL: ${CADICAL_LIBRARY}")
+    target_include_directories(trp SYSTEM PRIVATE "${CADICAL_INCLUDE_DIR}")
+    target_link_libraries(trp PRIVATE "${CADICAL_LIBRARY}")
+    target_compile_definitions(trp PRIVATE TRP_HAVE_CADICAL)
+  else()
+    message(STATUS "Building without CaDiCaL: no lasso search, induction rule or --loop-search=frames")
+  endif()
+endif()
+
 target_link_libraries(trp PRIVATE trp_ltl)
 
 # Common compile definitions and flags

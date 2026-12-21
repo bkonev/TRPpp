@@ -28,10 +28,14 @@
 #ifndef __TEMPORALRULE_H__
 #define __TEMPORALRULE_H__
 
+#include <map>
 #include <string>
+#include <utility>
+#include "stl_tim/symbol.h"
 #include "trim/trim.h"
 #include "loop_search/loopsearch.h"
 #include "getopt/options.h"
+#include "waitingliteral.h"
 
   
 // Note: functions of this class are deliberately not made virtual
@@ -72,13 +76,22 @@ namespace TemporalProver
         makeLiteral(const Literal& literal);
     };
 
+    // The waiting literal of an eventuality literal is a new proposition:
+    // it must differ from every proposition of the input and from the
+    // waiting literal of every other eventuality literal. Its name is
+    // "w_<p>" or "w_not_<p>" when no symbol has that name yet, and that
+    // name with a numeric suffix otherwise. (An input proposition may be
+    // called w_p, and w_not_p is both the name for "not p" and for the
+    // proposition not_p; reusing such a symbol identified two different
+    // propositions and gave wrong "Unsatisfiable" answers.) Every symbol
+    // of the input, including the names of an order file, exists before
+    // the first call, and the choice is remembered, so later calls return
+    // the same literal.
     template<typename ClauseSet>
     inline typename ClauseSet::Literal
     TemporalRule<ClauseSet>::makeLiteral(const Literal& literal)
     {
-        std::string newName = (literal.isPositive()? std::string("w_") :
-                std::string("w_not_")) + literal.getProposition().getName();
-        return Literal(typename ClauseSet::Proposition(newName));
+        return waitingLiteralOf<ClauseSet>(literal);
     }
 
 } // namespace TemporalProver

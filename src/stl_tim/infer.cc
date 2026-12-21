@@ -466,4 +466,35 @@ TRACE(resolutionModule, {
         return new Clause(result, make_info(c->getId(), d->getId()));
     }
 
+    bool
+    resolventIsRestOf(const PClause& c, const PClause& d)
+    {
+        typedef Clause::const_iterator CI;
+        if (!checkConditions(*c->begin(), *d->begin()))
+        {
+            return false;
+        }
+        // as in resolveMaximals: the attributes of the resolvent's literals
+        AttributeTransformer cTransformer(c->getLeadingLiteral().getAttribute(),
+                d->getLeadingLiteral().getAttribute());
+        AttributeTransformer dTransformer(d->getLeadingLiteral().getAttribute(),
+                c->getLeadingLiteral().getAttribute());
+        for (CI citer = c->begin() + 1; citer != c->end(); ++citer)
+        {
+            const Attribute cAttribute = cTransformer(citer->getAttribute());
+            bool found = false;
+            for (CI diter = d->begin() + 1; diter != d->end() && !found; ++diter)
+            {
+                found = (diter->getSign() == citer->getSign()) &&
+                    (diter->getProposition() == citer->getProposition()) &&
+                    (dTransformer(diter->getAttribute()) == cAttribute);
+            }
+            if (!found)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
 } //namespace PropositionalProver

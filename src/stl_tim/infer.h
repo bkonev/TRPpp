@@ -80,5 +80,11 @@ namespace PropositionalProver
     Clause*
     resolveMaximals(const PClause& c, const PClause& d);
 
+    // Does resolving d with c on their maximal literals give d without its
+    // maximal literal (every other literal of c occurs in d)? Builds no
+    // clause. See Active::resolve.
+    bool
+    resolventIsRestOf(const PClause& c, const PClause& d);
+
 } //namespace PropositionalProver
 #endif // __INFER_H__

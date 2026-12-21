@@ -42,7 +42,7 @@ namespace Exceptions
         virtual void 
         module(std::ostream& os) const
         {
-            os << "Program options: ";
+            os << "Program options";
         }
     }; // class ClauseSetException
     class WrongOption : public OptionException
@@ -56,7 +56,7 @@ namespace Exceptions
         virtual void 
         what (std::ostream& os) const
         {
-            os << myOption << std::endl;
+            os << myOption;
         }
     }; //class IndexInconsistent
 }
@@ -70,6 +70,19 @@ enum class LoopConclusion { pair, single, both, dfk };
 // the dialect of an LTL formula
 enum class InputFormat { automatic, snf, ltl };
 enum class LtlSyntax { trp, spot, nusmv };
+
+// How loops are found: bfs is the breadth-first loop search of Dixon by
+// saturation (LoopList); frames is the SAT-based goal-directed frame search
+// of doc/pdr/TRP_PDR_hybrid_proofs.tex, Section 6 (FrameSearch), available
+// when TRP++ is built with CaDiCaL
+enum class LoopSearchMethod { bfs, frames };
+
+// Breadth-first loop search restricted to the relevant states (see
+// loop_search/loopsearch.h): off; count (nothing changes, the candidates
+// that the next level would drop are counted); candidates (irrelevant loop
+// candidates are dropped); lhs (also the relevant left-hand-side check
+// inside the loop-mode saturation)
+enum class RelevantLoops { off, count, candidates, lhs };
 
 class
 TRPPPOptions
@@ -110,6 +123,11 @@ public:
     bool
     isDFS() const        { return myDFS; }
 
+    // --select-by=RR: as DFS, but each round of eventuality searches
+    // starts after the eventuality whose search gave something new
+    bool
+    isRoundRobin() const { return myRoundRobin; }
+
     bool
     isUseFSR() const { return myUseFSR; }
 
@@ -118,6 +136,56 @@ public:
 
     LoopConclusion
     getLoopConclusion() const { return myLoopConclusion; }
+
+    LoopSearchMethod
+    getLoopSearch() const { return myLoopSearch; }
+
+    // --relevant-loops
+    RelevantLoops
+    getRelevantLoops() const { return myRelevantLoops; }
+
+    // apply the induction rule (invariants by forward IC3) once, before the
+    // first saturation, within this many seconds
+    bool
+    isInduction() const { return myInduction; }
+    int
+    getInductionBudget() const { return myInductionBudget; }
+
+    // apply the induction rule after augmentation (--induction-aug), with
+    // the "pending or done" clause candidates and/or the literal targets
+    bool
+    isInductionAug() const { return myInductionAugPending || myInductionAugUnits; }
+    bool
+    isInductionAugPending() const { return myInductionAugPending; }
+    bool
+    isInductionAugUnits() const { return myInductionAugUnits; }
+
+    // apply the induction rule before the first saturation with candidate
+    // literals only (--induction-candidates)
+    bool
+    isInductionCandidates() const { return myInductionCandidates; }
+
+    // look for a lasso model with a SAT solver in a second thread (on by
+    // default in a build with CaDiCaL; off with --no-lasso, and with
+    // --show-result, which asks for the prover's clauses)
+    bool
+    isLasso() const { return myLasso; }
+
+    // for testing: only the lasso search, up to this length (0: off)
+    bool
+    isLassoOnly() const { return myLassoOnly != 0; }
+    int
+    getLassoOnly() const { return myLassoOnly; }
+
+    // relevant states per call of the frame search before it gives the
+    // goal to breadth-first search for the round; 0 means no limit
+    unsigned long
+    getFramesBudget() const { return myFramesBudget; }
+
+    // the highest level k the frame search may reach before it gives the
+    // goal to breadth-first search for the round; 0 means no limit
+    unsigned long
+    getFramesMaxK() const { return myFramesMaxK; }
 
     // seconds; 0 means no limit
     unsigned int
@@ -155,6 +223,9 @@ private:
     myDFS;
 
     bool
+    myRoundRobin = false;
+
+    bool
     myUsePretest;
 
     bool
@@ -165,6 +236,39 @@ private:
 
     LoopConclusion
     myLoopConclusion;
+
+    LoopSearchMethod
+    myLoopSearch;
+
+    RelevantLoops
+    myRelevantLoops = RelevantLoops::off;
+
+    bool
+    myLasso;
+
+    bool
+    myInduction;
+
+    int
+    myInductionBudget;
+
+    bool
+    myInductionAugPending;
+
+    bool
+    myInductionAugUnits;
+
+    bool
+    myInductionCandidates;
+
+    int
+    myLassoOnly;
+
+    unsigned long
+    myFramesBudget;
+
+    unsigned long
+    myFramesMaxK;
 
     unsigned int
     myTimeLimit;

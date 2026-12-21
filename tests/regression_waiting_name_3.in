@@ -1,0 +1,5 @@
+and([
+or([not p]),
+always(or([not w_p])),
+always(or([not w_p_1])),
+always(or([sometime(p)]))]).

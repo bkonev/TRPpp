@@ -27,6 +27,7 @@
 /**************************************************************/
 #include "stl_tim.h"
 #include "subsumptionindex.h"
+#include "keycomparator.h"
 #include <cstdint>
 #include <unordered_set>
 #include <sstream>
@@ -75,9 +76,167 @@ namespace PropositionalProver
         return signature;
     }
 
+    // The first current-state literal of a loop-mode clause: its literals
+    // are sorted with the step_next ones first.
+    static inline Clause::iterator
+    currentPartBegin(const PClause& clause)
+    {
+        Clause::iterator i = clause->begin();
+        const Clause::iterator iend = clause->end();
+        while ((i != iend)
+                && (i->getAttribute().getType() == Attribute::step_next))
+        {
+            ++i;
+        }
+        return i;
+    }
+
+    // Has the clause w or not l in its current part? (w is the waiting
+    // literal, l the eventuality literal of a relevant loop search.)
+    static inline bool
+    trueAtRelevantStates(const PClause& clause, const Literal& waiting,
+            const Literal& goal)
+    {
+        const Clause::iterator iend = clause->end();
+        for (Clause::iterator i = currentPartBegin(clause); i != iend; ++i)
+        {
+            if (i->getProposition() == waiting.getProposition())
+            {
+                if (i->getSign() == waiting.getSign())
+                {
+                    return true;
+                }
+            }
+            else if (i->getProposition() == goal.getProposition())
+            {
+                if (i->getSign() != goal.getSign())
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    unsigned int
+    ClauseSet::holdsOnRelevantStates(Clause::const_iterator begin,
+            Clause::const_iterator end, bool* byGoal) const
+    {
+        if (byGoal)
+        {
+            *byGoal = true;
+        }
+        Assert((myRelevantLiterals.size() == 2) && myCurrentState,
+                "holdsOnRelevantStates: no goal or no main clause set");
+        const Literal& waiting = myRelevantLiterals[0];
+        const Literal& goal = myRelevantLiterals[1];
+        const Proposition& w = waiting.getProposition();
+        const Proposition& l = goal.getProposition();
+        std::vector<Literal>& query = myRelevantBuffer;
+        query.clear();
+        bool hasNotW = false;
+        bool hasL = false;
+        for (Clause::const_iterator i = begin; i != end; ++i)
+        {
+            if (i->getProposition() == w)
+            {
+                if (i->getSign() == waiting.getSign())
+                {
+                    return allOnes; // w: true at every relevant state
+                }
+                hasNotW = true;
+            }
+            else if (i->getProposition() == l)
+            {
+                if (i->getSign() != goal.getSign())
+                {
+                    return allOnes; // not l: true at every relevant state
+                }
+                hasL = true;
+            }
+            query.push_back(*i);
+        }
+        // The query is the range with not w and l, in the order of the
+        // subsumption index: from the greatest literal to the least.
+        // The range is in that order already (it is a part of a clause).
+        const index_key_comparator less;
+        const auto insert = [&query, &less](const Literal& literal)
+        {
+            query.push_back(literal);
+            for (std::size_t k = query.size() - 1;
+                    (k > 0) && less(query[k - 1], query[k]); --k)
+            {
+                std::swap(query[k - 1], query[k]);
+            }
+        };
+        if (!hasNotW)
+        {
+            Literal notW = waiting;
+            notW.negate();
+            insert(notW);
+        }
+        if (!hasL)
+        {
+            insert(goal);
+        }
+#ifdef DEBUG
+        for (std::size_t k = 1; k < query.size(); ++k)
+        {
+            Assert(less(query[k], query[k - 1]),
+                    "holdsOnRelevantStates: the query is not in index order");
+        }
+#endif // DEBUG
+        if (!byGoal)
+        {
+            return myCurrentState->universalSubsumesLiterals(query.begin(),
+                    query.end());
+        }
+        PClause found;
+        const unsigned int result = myCurrentState->universalSubsumesLiterals(
+                query.begin(), query.end(), &found);
+        *byGoal = false;
+        if (result)
+        {
+            for (Clause::const_iterator i = found->begin();
+                    i != found->end(); ++i)
+            {
+                if ((i->getProposition() == w) || (i->getProposition() == l))
+                {
+                    *byGoal = true;
+                    break;
+                }
+            }
+        }
+        return result;
+    }
+
+    std::vector<PClause>
+    ClauseSet::relevantDeadClauses() const
+    {
+        std::vector<PClause> dead;
+        const Active& active = get_first();
+        for (Active::const_iterator c = active.begin(); c != active.end(); ++c)
+        {
+            // one index walk per active clause: the time limit must be
+            // able to end this
+            SignalHandling::processPending();
+            const PClause clause = *c;
+            const Clause::const_iterator now = currentPartBegin(clause);
+            if ((now != clause->end())
+                    && holdsOnRelevantStates(now, clause->end()))
+            {
+                dead.push_back(clause);
+            }
+        }
+        return dead;
+    }
+
     std::pair<bool, bool>
     ClauseSet::saturate(const ClauseSet::Flags& f)
     {
+        // Relevant loop search with pruning (see stl_tim.h)
+        const bool relevantPrune = f.loopSearch && myRelevantPrune
+            && (myRelevantLiterals.size() == 2) && (myCurrentState != 0);
         Active& active = get_first();    // pritty names
         Passive& passive = get_second();
 
@@ -202,6 +361,9 @@ namespace PropositionalProver
   //newlist.dump(std::cerr);
   //std::cerr << endl;
 //});
+            // a clause was deleted that the ordinary left-hand-side check
+            // would have kept
+            bool relevantDeletion = false;
             bool emptyKept = false;
             size_t innerPos = 0; // position of *p in innerCandidates
             for (std::list<PClause>::iterator p = newlist.begin();
@@ -216,8 +378,26 @@ namespace PropositionalProver
                 }
 #endif //COLLECT_STAT
                 bool redundand = false;
+                if (relevantPrune && trueAtRelevantStates(*p,
+                            myRelevantLiterals[0], myRelevantLiterals[1]))
+                {
+                    // Relevant loop search for l with w = w_l: only what
+                    // the clause set says at relevant states (w and not
+                    // l) matters (loopsearch.h). A clause with w or
+                    // not l in its current part, that is, with not w or l
+                    // on its left-hand side, is true at every relevant
+                    // state whatever follows: it is deleted, like a
+                    // clause that fails the left-hand-side check.
+#ifdef COLLECT_STAT
+                    ourStatistics.addForwardSubsumptions(1);
+#endif //COLLECT_STAT
+                    ++myRelevantStatistics.deleted;
+                    ++myRelevantStatistics.deletedByGoal;
+                    relevantDeletion = true;
+                    redundand = true;
+                }
                 // inner simplification of new clauses...
-                if ((*p)->size() == 0)
+                else if ((*p)->size() == 0)
                 {
                     if (emptyKept)
                     {
@@ -303,8 +483,37 @@ namespace PropositionalProver
                             // and resolution only adds literals to
                             // left-hand sides, so testing each new clause
                             // once is enough.
-                            tmpResult =
-                                myCurrentState->contradictsLeftHandSide(*p);
+                            if (relevantPrune)
+                            {
+                                // The relevant left-hand-side check: a
+                                // universal clause of the main clause set
+                                // is included in the current part
+                                // together with not w and l, so the
+                                // left-hand side is false at every
+                                // relevant state. This contains the
+                                // ordinary check. A clause with an empty
+                                // current part is kept: LoopList::search
+                                // has checked that not w or l is not
+                                // subsumed.
+                                const Clause::const_iterator now =
+                                    currentPartBegin(*p);
+                                bool byGoal = false;
+                                tmpResult = (now == (*p)->end()) ? 0
+                                    : holdsOnRelevantStates(now, (*p)->end(),
+                                            &byGoal);
+                                if (tmpResult && byGoal)
+                                {
+                                    // the universal clause found has
+                                    // not w or l
+                                    ++myRelevantStatistics.deleted;
+                                    relevantDeletion = true;
+                                }
+                            }
+                            else
+                            {
+                                tmpResult =
+                                    myCurrentState->contradictsLeftHandSide(*p);
+                            }
                             if(tmpResult)
                             {
 #ifdef COLLECT_STAT
@@ -329,6 +538,40 @@ namespace PropositionalProver
                     ++p;
                 }
                 ++innerPos;
+            }
+            if (relevantDeletion && !myRelevantScanned)
+            {
+                // The clause set is shared by all eventualities, so the
+                // step clauses of the main clause set that are inactive
+                // at every relevant state of this one are still in it,
+                // and their resolvents are all deleted as above. Looking
+                // for these clauses takes one test per active clause, so
+                // it is done only when the search has deleted a quarter
+                // as many clauses as there are active ones: then the
+                // deletions have cost about as much as the look.
+                // (Looking at the start of every search doubled the run
+                // time where there are many eventualities and nothing to
+                // delete; looking at the first deletion cost a third of
+                // the loop-search time on the trp family.) LoopList takes
+                // the clauses out again at the start of each later
+                // iteration (removeRelevantDead).
+                if (myRelevantScanAfter == 0)
+                {
+                    unsigned long activeClauses = 0;
+                    for (Active::const_iterator c = active.begin();
+                            c != active.end(); ++c)
+                    {
+                        ++activeClauses;
+                    }
+                    myRelevantScanAfter = myRelevantStatistics.deleted
+                        + activeClauses / 4;
+                }
+                if (myRelevantStatistics.deleted >= myRelevantScanAfter)
+                {
+                    myRelevantScanned = true;
+                    myRelevantDead = relevantDeadClauses();
+                    removeRelevantDead();
+                }
             }
             // put what rests into passive
 //TRACE(resolutionModule, {            

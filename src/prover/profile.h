@@ -45,6 +45,16 @@ namespace Profiling
         unsigned long loopClauses;          // clauses in the found loops
         unsigned long maxLoopClauses;
         unsigned long loopSearchResolvents; // resolvents generated in loop search
+        // --relevant-loops (see loop_search/loopsearch.h); with "count"
+        // the numbers say what "candidates" would do at that point
+        bool relevantLoops = false;                 // print the counters below
+        unsigned long relevantCandidates = 0;       // loop candidates tested
+        unsigned long relevantDropped = 0;          // found irrelevant
+        unsigned long relevantEmptyIterations = 0;  // iterations with candidates, all irrelevant
+        unsigned long relevantStopped = 0;          // searches ended by such an iteration
+        unsigned long relevantSkipped = 0;          // searches not run: no relevant state
+        unsigned long relevantBaseRemoved = 0;      // lhs: step clauses taken out, summed over iterations
+        unsigned long relevantDeleted = 0;          // lhs: clauses deleted in saturate that the left-hand-side check keeps
         unsigned long timeLimit;            // seconds, 0 = none
         bool printProfile;                  // --profile
         bool printStatistics;               // not --quiet
@@ -164,6 +174,16 @@ namespace Profiling
         os << "Profile: max-loop-clauses " << c.maxLoopClauses << std::endl;
         os << "Profile: loop-search-resolvents " << c.loopSearchResolvents << std::endl;
         os << "Profile: total-resolvents " << totalResolvents << std::endl;
+        if (c.relevantLoops)
+        {
+            os << "Profile: relevant-candidates " << c.relevantCandidates << std::endl;
+            os << "Profile: relevant-dropped " << c.relevantDropped << std::endl;
+            os << "Profile: relevant-empty-iterations " << c.relevantEmptyIterations << std::endl;
+            os << "Profile: relevant-stopped-searches " << c.relevantStopped << std::endl;
+            os << "Profile: relevant-skipped-searches " << c.relevantSkipped << std::endl;
+            os << "Profile: relevant-left-out-clauses " << c.relevantBaseRemoved << std::endl;
+            os << "Profile: relevant-deleted-clauses " << c.relevantDeleted << std::endl;
+        }
         os << "Profile: in-phase " << c.phase << std::endl;
     }
 } // namespace Profiling

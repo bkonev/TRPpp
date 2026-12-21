@@ -20,7 +20,8 @@ export ROOT_DIR
 export NEW_SNAPSHOT
 
 python3 - <<'PY'
-import json, subprocess, pathlib, time, re, os, sys
+import json, subprocess, pathlib, re, os, sys
+from concurrent.futures import ThreadPoolExecutor
 root = pathlib.Path(os.environ['ROOT_DIR'])
 base = root / 'tests' / 'snapshot.jsonl'
 bin_path = root / 'bin' / 'trp++'
@@ -32,32 +33,29 @@ for line in base.read_text(encoding='utf-8').splitlines():
 
 new_snapshot = pathlib.Path(os.environ['NEW_SNAPSHOT'])
 
-results = {}
-for test_rel, rec in sorted(snap.items()):
+# The options are pinned, so that a new default does not change the counts
+OPTIONS = ['--no-lasso', '--select-by=DFS', '--induction-aug=off', '--relevant-loops=off']
+
+def run(item):
+    test_rel, rec = item
     t = root / test_rel
-    timeout = rec.get('timeout_sec') or 30
+    timeout = rec.get('timeout_sec') or int(os.environ.get('TEST_TIMEOUT', '300'))
+    cur = {'test': test_rel}
     try:
-        proc = subprocess.run([str(bin_path), str(t)],
+        proc = subprocess.run([str(bin_path)] + OPTIONS + [str(t)],
                               stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE,
                               text=True,
                               timeout=timeout)
-        cur = {
-            'test': test_rel,
-            'exit_code': proc.returncode,
-            'stdout': proc.stdout,
-            'stderr': proc.stderr,
-            'timeout_sec': None,
-        }
-    except subprocess.TimeoutExpired as e:
-        cur = {
-            'test': test_rel,
-            'exit_code': None,
-            'stdout': e.stdout or '',
-            'stderr': e.stderr or '',
-            'timeout_sec': timeout,
-        }
-    results[test_rel] = cur
+        cur.update(exit_code=proc.returncode, stdout=proc.stdout,
+                   stderr=proc.stderr, timeout_sec=None)
+    except subprocess.TimeoutExpired:
+        cur.update(exit_code=None, stdout='', stderr='', timeout_sec=timeout)
+    return test_rel, cur
+
+# JOBS tests at a time; use 1 (the default) to compare times
+with ThreadPoolExecutor(int(os.environ.get('JOBS', '1'))) as pool:
+    results = dict(pool.map(run, sorted(snap.items())))
 
 with new_snapshot.open('w', encoding='utf-8') as f:
     for k in sorted(results.keys()):
@@ -120,4 +118,17 @@ print('Faster overall:', 'current' if new_total < old_total else 'baseline')
 print('MISMATCHES_EXCL_TIME', len(mismatches))
 for test_rel, diffs in mismatches:
     print(test_rel, ','.join(diffs))
+
+# A different answer is an error. Different counts may be intended (a new
+# simplification, say): then replace snapshot.jsonl by the new snapshot.
+def answer(rec):
+    lines = rec.get('stdout', '').splitlines()
+    return lines[0].strip() if lines else 'no answer'
+
+wrong = [(k, answer(old), answer(results[k])) for k, old in sorted(snap.items())
+         if answer(old) != answer(results[k])]
+print('DIFFERENT_ANSWERS', len(wrong))
+for k, old, new in wrong:
+    print(k, 'expected:', old, 'got:', new)
+sys.exit(1 if wrong else 0)
 PY

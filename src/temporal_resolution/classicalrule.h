@@ -38,6 +38,12 @@ namespace TemporalProver
     public:
         typedef typename ClauseSet::Literal Literal;
         typedef typename ClauseSet::EClause EClause;
+        // the augmentation literal w_l of the eventuality literal l
+        static Literal
+        waitingLiteral(const Literal& l)
+        {
+            return TemporalRule<ClauseSet>::makeLiteral(l);
+        }
         // changes the given ClauseSet as needed before temporal resolution
         // steps start: augmentation, and for LoopConclusion::dfk the
         // replacement of the eventuality clauses by sometime(not w_l)

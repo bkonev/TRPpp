@@ -78,15 +78,20 @@ namespace PropositionalProver
 #endif // DEBUG
     }
 
-    /*
     void
     Active::remove(const PClause& pclause)
     {
-        // removed by the index itself
-        //mySubsumptionIndex.remove(pclause);
-        myResolutionIndex.remove(pclause);
+        mySubsumptionIndex.remove(pclause);
+        const ResolutionIndex::size_type position =
+            myResolutionIndex.remove(pclause);
+        Assert(position != ResolutionIndex::noPosition,
+                "Active: removing a clause that is not there");
+        ++myVersion;
+        if (myRecording)
+        {
+            myChanges.push_back(Change{pclause, false, position});
+        }
     }
-    */
 
     bool
     Active::backwardSubsumption(const PClause& clause, Statistics& stat,
@@ -221,6 +226,56 @@ TRACE(resolutionModule, {
       (*__p)->dump(std::cerr);
   std::cerr << std::endl;
 });
+        // Shortcut. If some partner p = ~l v D has every literal of D in
+        // c = C v l, the resolvent of c and p is C. If C subsumes c (by
+        // clauseSubsumes, which in loop search does not let a clause of
+        // now literals subsume one with next literals), every other
+        // resolvent of c, C v D', is subsumed by C too: resolution leaves
+        // the attributes of c's literals as they are when c is an initial
+        // clause or its maximal literal is a next literal. Those resolvents
+        // would be deleted at once by the inner simplification in
+        // ClauseSet::saturate, so only C is made. The clauses that survive
+        // are the same, in the same order, and so is the rest of the search.
+        const Attribute::AttributeType leadingType = leading.getAttribute().getType();
+        if (leadingType == Attribute::initial || leadingType == Attribute::step_next)
+        {
+            for (IndexCarier::const_iterator p = candidates.first;
+                    p != candidates.second;
+                    ++p)
+            {
+                if (((*p)->size() > c->size()) || !resolventIsRestOf(*p, c))
+                {
+                    continue;
+                }
+                rc = resolveMaximals(*p, c);
+                if (!rc)
+                {
+                    continue;
+                }
+                PClause prc(rc);
+                if (!clauseSubsumes(prc, c))
+                {
+                    // any other such partner gives the same clause C
+                    break;
+                }
+#ifdef DEBUG
+                for (IndexCarier::const_iterator q = candidates.first;
+                        q != candidates.second;
+                        ++q)
+                {
+                    Clause* other = resolveMaximals(*q, c);
+                    if (other)
+                    {
+                        PClause pother(other);
+                        Assert(clauseSubsumesOrEqual(prc, pother),
+                                "Active::resolve: a resolvent is not subsumed by the shortcut resolvent");
+                    }
+                }
+#endif // DEBUG
+                result.push_back(prc);
+                return;
+            }
+        }
         for (IndexCarier::const_iterator p = candidates.first;
                 p != candidates.second;
                 ++p)

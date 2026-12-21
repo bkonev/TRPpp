@@ -80,6 +80,21 @@ namespace PropositionalProver
         unsigned int
         universalSubsumesStepNext(const PClause& pclause) const;
 
+        // The same test for a set of literals that is not a clause part:
+        // the number of an indexed universal clause (or step clause with
+        // an empty step_next part) all of whose literals are in the
+        // range, or 0. Only propositions and signs count. The range must
+        // be in the order of the index, from the greatest literal to the
+        // least (index_key_comparator), as the parts of a clause are.
+        // If found is given and the result is not 0, *found is that clause.
+        unsigned int
+        universalSubsumesLiterals(Clause::const_iterator startPosition,
+                const Clause::const_iterator endPosition,
+                PClause* found = 0) const
+        {
+            return universalSubsumes(startPosition, endPosition, found);
+        }
+
         // finds clauses subsumed by pclause, DELETES them from the 
         // index, creates internal list containing them and 
         // returns the sequence of removed clauses.
@@ -102,7 +117,8 @@ namespace PropositionalProver
                 const PClause& pclause);
         unsigned int
         universalSubsumes(Clause::const_iterator startPosition,
-                const Clause::const_iterator endPosition) const;
+                const Clause::const_iterator endPosition,
+                PClause* found = 0) const;
 
         // visits the nodes whose path is a subset of the literals between
         // startPosition and endPosition, until test(node data) returns a

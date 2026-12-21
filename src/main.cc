@@ -41,6 +41,7 @@
 #include "temporal_resolution/classicalrule.h"
 //#include "temporal_resolution/DFKrule.h"
 #include "prover/search.h"
+#include "loop_search/lassosearch.h"
 #include "prover/temporalstat.h"
 #include "interrupthandler.h"
 #include "getopt/options.h"
@@ -185,11 +186,85 @@ int main(int argc, char **argv)
 
         // call the prover
         timer.start();
+#ifdef TRP_HAVE_CADICAL
+        // the lasso search (on unless --no-lasso) looks for a model in a
+        // thread of its own; the first of the two to finish answers
+        std::unique_ptr<TemporalProver::LassoSearch> lasso;
+        if (cmdOptions.isLassoOnly())
+        {
+            // for testing the lasso search on its own: no prover. This
+            // thread waits and handles ^C and the time limit.
+            TemporalProver::LassoSearch only(TemporalProver::makeLassoProblem(clauseSet),
+                    cmdOptions.getLassoOnly());
+            bool found = false;
+            int foundLength = 0;
+            only.start([&found, &foundLength](int length, int) { found = true; foundLength = length; });
+            alarm(cmdOptions.getTimeLimit());
+            while (!only.isFinished())
+            {
+                SignalHandling::processPending();
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            only.wait();
+            alarm(0);
+            std::cout << (found ? "Satisfiable" : "Unknown") << std::endl;
+            if (!cmdOptions.isQuiet())
+            {
+                std::cout << "Lasso search: " << (found ? "model of length " : "no model up to length ")
+                    << (found ? foundLength : only.getBound())
+                    << (!found && only.isFull() ? " (stopped at its memory limit)" : "")
+                    << std::endl;
+            }
+            return 0;
+        }
+        if (cmdOptions.isLasso())
+        {
+            lasso.reset(new TemporalProver::LassoSearch(
+                        TemporalProver::makeLassoProblem(clauseSet)));
+            const bool quiet = cmdOptions.isQuiet();
+            const bool profile = cmdOptions.isProfile();
+            const auto start = std::chrono::steady_clock::now();
+            lasso->start([quiet, profile, start](int length, int loop)
+                {
+                    if (SignalHandling::answered().test_and_set())
+                    {
+                        return;
+                    }
+                    const double seconds = std::chrono::duration<double>(
+                            std::chrono::steady_clock::now() - start).count();
+                    std::cout << "Satisfiable" << std::endl;
+                    if (!quiet)
+                    {
+                        std::cout << "Elapsed time " << std::fixed << std::setprecision(3)
+                            << seconds << "s" << std::endl;
+                        std::cout << "Lasso search: model of length " << length
+                            << ", loop from state " << loop << std::endl;
+                    }
+                    if (profile)
+                    {
+                        std::cout << "Profile: lasso-length " << length << std::endl;
+                    }
+                    std::cout.flush();
+                    std::_Exit(0);
+                });
+        }
+#endif
         if (cmdOptions.getTimeLimit())
         {
             alarm(cmdOptions.getTimeLimit());
         }
         bool result = prover.search(cmdOptions);
+#ifdef TRP_HAVE_CADICAL
+        if (lasso)
+        {
+            if (SignalHandling::answered().test_and_set())
+            {
+                // the lasso search is reporting
+                SignalHandling::waitForTheEnd();
+            }
+            lasso->stop();
+        }
+#endif
         alarm(0);
         timer.stop();
     
@@ -201,6 +276,15 @@ int main(int argc, char **argv)
 #ifdef COLLECT_STAT
             prover.outputStatistics(std::cout);
 #endif // COLLECT_STAT
+#ifdef TRP_HAVE_CADICAL
+            if (lasso)
+            {
+                std::cout << "Lasso search: no model up to length "
+                    << lasso->getBound()
+                    << (lasso->isFull() ? " (stopped at its memory limit)" : "")
+                    << std::endl;
+            }
+#endif
         }
         if(cmdOptions.isProfile())
         {
@@ -238,7 +322,10 @@ int main(int argc, char **argv)
     }
     catch (Exceptions::Exception &e)
     {
-        std::cout << e.module() << ": " << e.what() << '\n';
+        // a wrong option, an input error or (debug) a failed assertion:
+        // there is no answer, so say so in the exit status too
+        std::cerr << e.module() << ": " << e.what() << std::endl;
+        return 1;
     }
     // basically, we never reach this point, 
     // put here in order to switch off warnings

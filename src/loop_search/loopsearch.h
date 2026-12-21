@@ -39,6 +39,8 @@
 #include "misc/tracer.h"
 #include "misc/assert.h"
 #include "interrupthandler.h"
+#include "getopt/options.h"
+#include "temporal_resolution/waitingliteral.h"
 
 namespace TemporalProver
 {
@@ -48,6 +50,96 @@ namespace TemporalProver
     // When created, the object grabs into internal data structures
     // the clause set and the eventuality literal. 
     // The actual loop search is implemented by search method.
+    //
+    // RELEVANT LOOP SEARCH (--relevant-loops=candidates or lhs)
+    //
+    // Notation of doc/pdr/TRP_PDR_hybrid_proofs.tex: A is the main clause
+    // set, W its states (the valuations that satisfy its universal
+    // clauses), Post(u) the successors of u, l the eventuality literal,
+    // w = w_l its waiting literal. The search computes lists L_k of
+    // candidates; Z_k is the set of states of W that falsify some clause
+    // of L_k, Z_0 = W, and without the option Z_(k+1) = f(Z_k) with
+    //     f(Z) = { u in W : Post(u) is inside Z and not l }
+    // (Theorem "Loop search"). Its greatest fixpoint H is the set of
+    // states from which l is never reached.
+    //
+    // A state u of W is relevant if u |= w and not l; Rel is the set of
+    // relevant states. By the Relevance theorem (Section 6) the prover
+    // needs to know only Rel and H together: if no relevant state is in
+    // H, the model construction works for l, and the single conclusion
+    // "not w or l or C" of a loop clause C says something only at
+    // relevant states. The option therefore computes Y_k = Rel and Z_k
+    // only, in two ways.
+    //
+    // (a) candidates. A candidate C is dropped if not w or l or C is a
+    //     tautology or is subsumed by a universal clause of A
+    //     (ClauseSet::holdsOnRelevantStates): then C holds at every
+    //     relevant state. If no candidate is left, the answer is "no
+    //     loop". The hypotheses of the next iteration and the stopping
+    //     test use the list that is left.
+    // (b) lhs. Also, inside the loop-mode saturation, a new clause whose
+    //     current part holds at every relevant state by the same test is
+    //     deleted (this contains the left-hand-side check; see
+    //     ClauseSet::setRelevantGoal). Every candidate is then tested
+    //     when it is derived, so (a) finds nothing more to drop. Once
+    //     enough clauses have been deleted in this way, the step
+    //     clauses of A that fail the test are taken out of the search
+    //     as well, as getForLoop leaves out those that fail the
+    //     left-hand-side check.
+    //
+    // Why this is correct. Write L'_k for the lists with the option and
+    // Y'_k for the relevant states that falsify some clause of L'_k.
+    //
+    // 1. The relevant part of an iterate depends only on the relevant
+    //    part of the one before. A contains the augmentation clause
+    //    not w or next(l or w), or a clause that subsumes it. So for a
+    //    relevant u every successor satisfies l or is relevant, and
+    //    u is in f(Z) iff Post(u) is inside (Rel and Z) and not l.
+    //    Hence Y_(k+1) = g(Y_k) with g(Y) = Rel and f(Y).
+    // 2. Y'_k = Y_k, by induction on k. The proofs of the restriction
+    //    lemma (loop mode) and of the lemma on the left-hand-side check
+    //    are for one fixed state u of W at a time, and use of u only
+    //    that the clauses deleted or left out have a current part that
+    //    is true at u, and that this property is closed under adding
+    //    literals. For a relevant u both hold for the clauses of (b).
+    //    The hypothesis next(C or l) of a dropped C would be true at
+    //    every successor of u (step 1), so leaving it out changes
+    //    nothing at u. So the candidates false at a relevant u are those
+    //    of the full search, up to candidates that are true at u, and a
+    //    dropped candidate is true at every relevant state.
+    // 3. Answer "no loop" (no candidate left, or no relevant state at
+    //    all): Y_(k+1) is empty and contains Rel and H, so no relevant
+    //    state is in H. This is what the Satisfiable answer needs
+    //    (Relevance theorem, part 1), with or without a loop elsewhere.
+    // 4. Answer "loop L'_(k+1)" (every clause of L'_k is subsumed by one
+    //    of L'_(k+1)). Every clause derived is still a consequence of
+    //    the step clauses and the hypotheses that are left, so with Z'_k
+    //    for the states of W that falsify some clause of L'_k,
+    //    Z'_(k+1) is inside f(Z'_k); the test gives Z'_k inside
+    //    Z'_(k+1), so Z'_(k+1) is inside f(Z'_(k+1)) and hence inside H:
+    //    the list is a loop in Dixon's sense, a smaller one than the
+    //    full search returns, and all the usual conclusions are sound.
+    //    Its relevant part Y'_(k+1) contains Rel and H (steps 1, 2), so
+    //    nothing relevant is lost. (The pair alone is refused all the
+    //    same: step 6 needs the single conclusion.)
+    // 5. "Loop in true" (the saturation gives the empty clause): every
+    //    relevant state is in the next iterate, the conclusion is
+    //    not w or l. search() has checked that this clause is not
+    //    subsumed already; if it is, there is no relevant state.
+    // 6. Progress. A returned C has passed the test, so not w or l or C
+    //    is not subsumed by a universal clause of A: a search that
+    //    returns a loop always adds a clause (the debug build checks
+    //    this in Prover::search). In a quiet round every search has
+    //    answered "no loop", and step 3 applies to every eventuality.
+    // 7. Termination, with or without the option: the minimal candidates
+    //    of an iteration depend only on A, l and the states that the
+    //    hypotheses describe, so these states decrease, and one
+    //    iteration after they are stable the syntactic stopping test
+    //    fires (doc/hybrid_ideas/review_completeness.md, Theorem 8; it
+    //    closes point F1 of the document).
+    // Nothing is kept between searches, so nothing depends on how A
+    // grows. The refutations are unchanged in kind: every clause added
+    // to A is a loop conclusion of a certificate.
     //
     template<typename ClauseSet>
     class LoopList : private std::vector<typename ClauseSet::UClause>
@@ -136,6 +228,14 @@ namespace TemporalProver
         bool 
         inferenceBFS();
 
+        // --relevant-loops: counts the candidates in the list that hold
+        // at every relevant state and, if drop, removes them from it
+        void
+        relevantCandidates(_Base& candidates, bool drop);
+
+        // this search has had an iteration with no relevant candidate
+        bool myRelevantStop = false;
+
         // these functions look ugly, but I suppose this is the
         // safest way of preventing begin/end to be called in the case
         // when assertion is "on" and myLoopFound == false
@@ -185,6 +285,10 @@ namespace TemporalProver
             // Each iteration starts from the same clauses: the changes made
             // below are undone at its end.
             myClauseSet.startRecording();
+            // --relevant-loops=lhs: without the step clauses that an
+            // earlier iteration has found to be inactive at every
+            // relevant state (rollback restores them)
+            myClauseSet.removeRelevantDead();
             typename _Base::const_iterator iend = this->internal_end();
 
             // adding myLiteral to each clause from the list clauseList,
@@ -215,6 +319,13 @@ namespace TemporalProver
             // with empty 'step_next' part
             _Base newClauseList(myClauseSet.next_false_as_universal_begin(), myClauseSet.next_false_as_universal_end());
             myClauseSet.rollback();
+            if (myOptions.getRelevantLoops() != RelevantLoops::off)
+            {
+                // step (a) of the comment at the top: with nothing left,
+                // the test below answers "no loop"
+                relevantCandidates(newClauseList,
+                        myOptions.getRelevantLoops() != RelevantLoops::count);
+            }
             // 
                                     TRACE(loopsearchModule, {
                                             std::cerr << "Loop candidate: ";
@@ -265,9 +376,107 @@ namespace TemporalProver
     }
 
     template<typename ClauseSet> 
+    void
+    LoopList<ClauseSet>::relevantCandidates(_Base& candidates, bool drop)
+    {
+        if (candidates.empty())
+        {
+            return;
+        }
+        Profiling::Counters& counters = Profiling::counters();
+        _Base kept;
+        for (typename _Base::const_iterator c = candidates.begin();
+                c != candidates.end(); ++c)
+        {
+            // one index walk per candidate: the time limit must be able
+            // to end this
+            SignalHandling::processPending();
+            ++counters.relevantCandidates;
+            if (myClauseSet.holdsOnRelevantStates(c->getInternalRep()))
+            {
+                ++counters.relevantDropped;
+            }
+            else
+            {
+                kept.push_back(*c);
+            }
+        }
+        // with lhs, the saturation has deleted these candidates already
+        Assert((myOptions.getRelevantLoops() != RelevantLoops::lhs)
+                || (kept.size() == candidates.size()),
+                "relevant loop search: the saturation kept a candidate "
+                "that holds at every relevant state");
+        if (kept.empty())
+        {
+            ++counters.relevantEmptyIterations;
+            if (!myRelevantStop)
+            {
+                myRelevantStop = true;
+                ++counters.relevantStopped;
+            }
+        }
+        if (drop)
+        {
+            candidates.swap(kept);
+        }
+    }
+
+    template<typename ClauseSet>
     bool
     LoopList<ClauseSet>::search()
     {
+        const RelevantLoops relevant = myOptions.getRelevantLoops();
+        // Tells the clause set w_l and l for the duration of the search.
+        struct RelevantGoal
+        {
+            ClauseSet& clauseSet;
+            const bool set;
+            typename ClauseSet::RelevantStatistics before;
+            RelevantGoal(ClauseSet& c, const Literal& l, RelevantLoops level)
+            : clauseSet(c), set(level != RelevantLoops::off),
+              before(c.getRelevantStatistics())
+            {
+                if (set)
+                {
+                    Profiling::counters().relevantLoops = true;
+                    clauseSet.setRelevantGoal(
+                            waitingLiteralOf<ClauseSet>(l), l,
+                            level == RelevantLoops::lhs);
+                }
+            }
+            ~RelevantGoal()
+            {
+                if (set)
+                {
+                    clauseSet.clearRelevantGoal();
+                    const typename ClauseSet::RelevantStatistics&
+                        after = clauseSet.getRelevantStatistics();
+                    Profiling::Counters& counters = Profiling::counters();
+                    counters.relevantDeleted += after.deleted - before.deleted;
+                    counters.relevantBaseRemoved += after.leftOut - before.leftOut;
+                }
+            }
+        } relevantGoal(myClauseSet, myLiteral, relevant);
+        if (relevant != RelevantLoops::off)
+        {
+            // Is there a relevant state at all? If not w or l is subsumed
+            // by a universal clause of the main clause set, there is
+            // none, and the answer is "no loop" (step 3 of the comment at
+            // the top).
+            static const typename ClauseSet::LiteralList noLiterals;
+            const typename ClauseSet::UClause empty =
+                ClauseSet::make_uclause(noLiterals, "relevance");
+            if (myClauseSet.holdsOnRelevantStates(empty.getInternalRep()))
+            {
+                ++Profiling::counters().relevantSkipped;
+                if (relevant != RelevantLoops::count)
+                {
+                    this->clear();
+                    myLoopFound = false;
+                    return false;
+                }
+            }
+        }
         // preparation to search..
         // saving the operation mode // TODO: mode should not be global
         typename ClauseSet::OperationMode saveMode = ClauseSet::getMode();

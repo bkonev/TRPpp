@@ -74,6 +74,12 @@ namespace PropositionalProver
                 id2name[myId] = name;
             }
         }
+        // is there a symbol with this name already?
+        static bool
+        isKnown(const name_t& name)
+        {
+            return name2id.count(name) != 0;
+        }
         // symbol with the specified id
         GenericSymbol (const symid_t id = id_none) 
         : myId (id)

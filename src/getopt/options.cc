@@ -43,7 +43,9 @@ TRPPPOptions::TRPPPOptions(int argc, char** argv)
 
     if(args_info.inputs_num != 1)
     {
-        reportFailure("");
+        reportFailure(args_info.inputs_num == 0 ? std::string("No input file\n")
+                : "One input file expected, " + std::to_string(args_info.inputs_num)
+                    + " given (the value of a long option is written --option=value)\n");
     }
 
     myFileName = args_info.inputs[0];
@@ -95,9 +97,14 @@ TRPPPOptions::TRPPPOptions(int argc, char** argv)
             {
                 myDFS = false;
             }
+            else if(std::string("RR") == args_info.select_by_arg)
+            {
+                myDFS = true;
+                myRoundRobin = true;
+            }
             else
             {
-                reportFailure(std::string("Illegal value for the \"select-by\" option: ")+ args_info.select_by_arg);
+                reportFailure(std::string("Illegal value for the \"select-by\" option: ")+ args_info.select_by_arg + "\n");
             }
     }
     else
@@ -135,6 +142,130 @@ TRPPPOptions::TRPPPOptions(int argc, char** argv)
         {
             reportFailure("Illegal value for the \"loop-conclusion\" option: " + value + "\n");
         }
+    }
+
+    if(args_info.frames_budget_arg < 0)
+    {
+        reportFailure("--frames-budget must not be negative\n");
+    }
+    myFramesBudget = static_cast<unsigned long>(args_info.frames_budget_arg);
+    if(args_info.frames_max_k_arg < 0)
+    {
+        reportFailure("--frames-max-k must not be negative\n");
+    }
+    myFramesMaxK = static_cast<unsigned long>(args_info.frames_max_k_arg);
+    myInduction = args_info.induction_flag;
+    myInductionBudget = args_info.induction_budget_arg;
+    if(myInductionBudget < 0)
+    {
+        reportFailure("--induction-budget must not be negative\n");
+    }
+    // The default must be a value that every build can run
+    std::string inductionAug("off");
+    if(args_info.induction_aug_given)
+    {
+        inductionAug = args_info.induction_aug_arg;
+    }
+    if(inductionAug != "off" && inductionAug != "all"
+            && inductionAug != "pending" && inductionAug != "units")
+    {
+        reportFailure("Illegal value for the \"induction-aug\" option: " + inductionAug + "\n");
+    }
+    myInductionAugPending = (inductionAug == "all" || inductionAug == "pending");
+    myInductionAugUnits = (inductionAug == "all" || inductionAug == "units");
+    myInductionCandidates = args_info.induction_candidates_flag;
+#ifndef TRP_HAVE_CADICAL
+    if(myInduction || myInductionAugPending || myInductionAugUnits || myInductionCandidates)
+    {
+        reportFailure("--induction, --induction-candidates and --induction-aug need a TRP++ built with CaDiCaL\n");
+    }
+#endif
+    // The lasso search is on by default in a build with CaDiCaL. It ends the
+    // program when it finds a model, before there is a saturated clause set
+    // to show, so --show-result turns it off.
+#ifdef TRP_HAVE_CADICAL
+    myLasso = !args_info.no_lasso_flag && !myShowResult;
+#else
+    myLasso = false;
+#endif
+    myLassoOnly = args_info.lasso_only_arg;
+    if(myLassoOnly < 0)
+    {
+        reportFailure("--lasso-only must not be negative\n");
+    }
+#ifndef TRP_HAVE_CADICAL
+    if(myLassoOnly)
+    {
+        reportFailure("--lasso-only needs a TRP++ built with CaDiCaL\n");
+    }
+#endif
+    myLoopSearch = LoopSearchMethod::bfs;
+    if(args_info.loop_search_given)
+    {
+        const std::string value(args_info.loop_search_arg);
+        if(value == "bfs")
+        {
+            myLoopSearch = LoopSearchMethod::bfs;
+        }
+        else if(value == "frames")
+        {
+#ifdef TRP_HAVE_CADICAL
+            myLoopSearch = LoopSearchMethod::frames;
+#else
+            reportFailure("--loop-search=frames needs a TRP++ built with CaDiCaL\n");
+#endif
+        }
+        else
+        {
+            reportFailure("Illegal value for the \"loop-search\" option: " + value + "\n");
+        }
+        if(myLoopSearch == LoopSearchMethod::frames
+                && myLoopConclusion != LoopConclusion::single
+                && myLoopConclusion != LoopConclusion::both)
+        {
+            reportFailure("--loop-search=frames needs --loop-conclusion=single or both\n");
+        }
+    }
+
+    std::string relevantLoops("off");
+    if(args_info.relevant_loops_given)
+    {
+        relevantLoops = args_info.relevant_loops_arg;
+    }
+    if(relevantLoops == "off")
+    {
+        myRelevantLoops = RelevantLoops::off;
+    }
+    else if(relevantLoops == "count")
+    {
+        myRelevantLoops = RelevantLoops::count;
+    }
+    else if(relevantLoops == "candidates")
+    {
+        myRelevantLoops = RelevantLoops::candidates;
+    }
+    else if(relevantLoops == "lhs")
+    {
+        myRelevantLoops = RelevantLoops::lhs;
+    }
+    else
+    {
+        reportFailure("Illegal value for the \"relevant-loops\" option: " + relevantLoops + "\n");
+    }
+    // The relevant states are those of the single conclusion
+    // not w_l or l or C. The pair alone has other sources (it is
+    // false on an edge into a loop, not at a state of it), and with
+    // dfk the eventuality literal is not w_l itself. This holds for the
+    // value in force, given or default: a default gives way.
+    if(myRelevantLoops != RelevantLoops::off
+            && myLoopConclusion != LoopConclusion::single
+            && myLoopConclusion != LoopConclusion::both)
+    {
+        if(args_info.relevant_loops_given)
+        {
+            reportFailure("--relevant-loops needs --loop-conclusion=single or both\n");
+        }
+        myRelevantLoops = RelevantLoops::off;
     }
 
     myTimeLimit = 0;
@@ -220,7 +351,7 @@ TRPPPOptions::TRPPPOptions(int argc, char** argv)
                                             } 
                                             else 
                                             {
-                                                reportFailure(std::string("Tracing of ") + token + " unsupported");
+                                                reportFailure(std::string("Tracing of ") + token + " unsupported\n");
                                             }
         }
     }
@@ -230,6 +361,5 @@ TRPPPOptions::TRPPPOptions(int argc, char** argv)
 void
 TRPPPOptions::reportFailure(std::string s )
 {
-    cmdline_parser_print_help();
-    throw Exceptions::WrongOption(std::string("\n") + s);
+    throw Exceptions::WrongOption(s + "Try trp++ --help");
 }
