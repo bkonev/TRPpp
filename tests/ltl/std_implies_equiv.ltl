@@ -1,0 +1,2 @@
+; expect: Unsatisfiable (as in Spot, -> and <-> share a level and group to the right: a -> (b <-> c))
+!a & b & !c & !(a -> b <-> c)

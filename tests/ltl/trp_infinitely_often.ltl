@@ -1,0 +1,2 @@
+; expect: Unsatisfiable (G F b is an eventuality clause with no present literal)
+always sometime b & sometime always ~b

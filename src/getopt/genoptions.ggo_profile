@@ -1,6 +1,11 @@
 package "trp++"
 
 purpose "This program is a temporal logic prover."
+option "snf"           - "The input is a set of SNF clauses (TRP++'s own syntax)" flag off
+option "ltl"           - "The input is an LTL formula, translated into SNF first (the syntax of the clausifier or of Spot)" flag off
+option "auto"          - "SNF if the input starts with and( or order(, LTL otherwise (the default)" flag off
+option "ltl-syntax"    - "The dialect of an LTL input: trp (the clausifier's, the default: always, sometime, next, until, unless, True, False) or standard (G, F, X, U, W, R, M, true, false; the precedence of Spot)" string no
+option "ltl-legacy"    - "Translate an LTL input exactly as the OCaml clausifier (translate.bin -r -s), without the improvements that make the SNF smaller: a repeated subformula is translated at each occurrence, which can make the SNF exponentially larger" flag off
 option "show-input"    i "Prints the given set of clauses" flag off
 option "show-result"   r "Prints the resulting set of clauses\n                                   " flag off
 option "quiet"         q "Suppresses all the output but\n                                    Satisfiable/Unsatisfiable" flag off

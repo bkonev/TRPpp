@@ -1,0 +1,2 @@
+; expect: Satisfiable (step clauses stay as they are, present literals first)
+always (next a | b) & always (next b | ~c | next ~a) & c & always (~b | next ~b)

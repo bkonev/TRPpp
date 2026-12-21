@@ -1,0 +1,2 @@
+; expect: Unsatisfiable (G (req -> F grant) is the eventuality clause not req | sometime grant)
+always (req -> sometime grant) & always req & always (grant -> next ~grant) & always ~grant

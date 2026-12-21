@@ -1,0 +1,2 @@
+; expect: Unsatisfiable (a M b needs a)
+a M b & G !a

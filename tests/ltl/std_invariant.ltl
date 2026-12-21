@@ -1,0 +1,2 @@
+; expect: Unsatisfiable
+G(p -> X p) && p && F !p

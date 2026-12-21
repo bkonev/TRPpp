@@ -1,0 +1,2 @@
+; expect: Unsatisfiable
+p & always (p -> next p) & sometime ~p

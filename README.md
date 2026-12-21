@@ -2,8 +2,24 @@
 
 Temporal resolution prover implemented in C++.
 
-Formulas of propositional linear-time temporal logic can be translated into
-the prover's input format with the clausifier in [`Clausifier/`](Clausifier/README.md).
+TRP++ reads a formula of propositional linear-time temporal logic (LTL), in
+the syntax of its clausifier (the default) or, with `--ltl-syntax=standard`,
+in that of Spot, NuSMV, Aalta, BLACK and other tools, or a set of clauses in
+separated normal form (SNF), its own input format; see
+[doc/ltl_input.md](doc/ltl_input.md):
+
+```sh
+trp++ formula.ltl                          # LTL or SNF, decided by the first word
+trp++ --ltl formula.ltl
+trp++ --ltl-syntax=standard spot.ltl       # G, F, X, U, W, R, M ...
+trp++ --snf clauses.trp
+```
+
+The translator into SNF is also a program of its own, `bin/ltl2snf`. It is a
+C++ port of the OCaml clausifier in [`Clausifier/`](Clausifier/README.md).
+By default it makes a smaller SNF than the clausifier; with `--ltl-legacy`
+(`ltl2snf --legacy`) it produces, for every formula the clausifier accepts,
+the same SNF, so the clausifier is kept as the reference.
 
 ## Build Prerequisites
 

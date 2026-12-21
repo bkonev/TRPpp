@@ -48,6 +48,23 @@ TRPPPOptions::TRPPPOptions(int argc, char** argv)
 
     myFileName = args_info.inputs[0];
 
+    if(args_info.snf_flag + args_info.ltl_flag + args_info.auto_flag > 1)
+    {
+        reportFailure("Give at most one of --snf, --ltl and --auto\n");
+    }
+    myInputFormat = args_info.snf_flag ? InputFormat::snf
+        : (args_info.ltl_flag ? InputFormat::ltl : InputFormat::automatic);
+    myLtlSyntax = LtlSyntax::trp;
+    if(args_info.ltl_syntax_given)
+    {
+        const std::string s = args_info.ltl_syntax_arg;
+        if(s == "standard")
+            myLtlSyntax = LtlSyntax::standard;
+        else if(s != "trp")
+            reportFailure("--ltl-syntax must be trp or standard\n");
+    }
+    myLtlLegacy = args_info.ltl_legacy_flag;
+
     myShowInput  = args_info.show_input_flag;
     myShowResult = args_info.show_result_flag;
     myQuiet      = args_info.quiet_flag;

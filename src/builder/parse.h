@@ -94,6 +94,10 @@ namespace Parsers
     public:
         TRPParser(const std::string&, const std::string& orderFileName = "");
 
+        // parses SNF clauses read from an open file (closed by the parser);
+        // used for the SNF translated from an LTL formula
+        TRPParser(FILE* input, const std::string& orderFileName);
+
         bool
         parseOk() const
         {
@@ -122,6 +126,9 @@ namespace Parsers
             orderFileGiven = false;
         }
 
+        void
+        parse(FILE* input, const std::string& orderFileName);
+
         bool myParseOk;
         Builders::pbuilding_obj myBuildingObj;
         _ConcreteBuilder myBuilder;
@@ -130,14 +137,27 @@ namespace Parsers
     template<typename _ConcreteBuilder> 
         TRPParser<_ConcreteBuilder>::TRPParser(const std::string& fileName, const std::string& orderFileName)
         {
-            trp_yyinsave = fopen(fileName.c_str(),"r");
-            if (!trp_yyinsave) 
+            FILE* input = fopen(fileName.c_str(),"r");
+            if (!input) 
             {
                 std::string error = "Cannot open \"" + fileName + "\"\n" + 
                     std::strerror(errno);
                 throw FileError(error);
             }
+            parse(input, orderFileName);
+        }
 
+    template<typename _ConcreteBuilder> 
+        TRPParser<_ConcreteBuilder>::TRPParser(FILE* input, const std::string& orderFileName)
+        {
+            parse(input, orderFileName);
+        }
+
+    template<typename _ConcreteBuilder> 
+        void
+        TRPParser<_ConcreteBuilder>::parse(FILE* input, const std::string& orderFileName)
+        {
+            trp_yyinsave = input;
             if(orderFileName != "")
             {
                 orderFileGiven = true;

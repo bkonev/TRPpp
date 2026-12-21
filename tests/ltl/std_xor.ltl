@@ -1,0 +1,2 @@
+; expect: Unsatisfiable
+G (p xor q) & G p & F q

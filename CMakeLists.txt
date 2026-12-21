@@ -133,6 +133,24 @@ list(REMOVE_ITEM TRP_SOURCES
 set(TRP_BISON_SRCS ${BISON_trp_parser_OUTPUTS})
 list(FILTER TRP_BISON_SRCS EXCLUDE REGEX "\\.h$")
 
+# The LTL to SNF translator (a port of Clausifier/mine): a library for trp++
+# and a program of its own, ltl2snf.
+find_package(Threads REQUIRED)
+file(GLOB TRP_LTL_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/ltl/*.cc")
+add_library(trp_ltl STATIC ${TRP_LTL_SOURCES})
+target_include_directories(trp_ltl PUBLIC "${CMAKE_SOURCE_DIR}/src")
+target_compile_options(trp_ltl PRIVATE -Wall)
+target_link_libraries(trp_ltl PUBLIC Threads::Threads)
+
+add_executable(ltl2snf "${CMAKE_SOURCE_DIR}/src/tools/ltl2snf.cc")
+target_link_libraries(ltl2snf PRIVATE trp_ltl)
+target_compile_options(ltl2snf PRIVATE -Wall)
+set_target_properties(ltl2snf PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/bin"
+  RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_SOURCE_DIR}/bin/debug"
+  RUNTIME_OUTPUT_DIRECTORY_PROFILE "${CMAKE_SOURCE_DIR}/bin/profile"
+)
+
 add_executable(trp
   ${TRP_SOURCES}
   ${TRP_BISON_SRCS}
@@ -185,6 +203,8 @@ set(TRP_EXTRA_INCLUDE_DIR "" CACHE PATH "Extra include directory")
 if(TRP_EXTRA_INCLUDE_DIR)
   target_include_directories(trp PRIVATE "${TRP_EXTRA_INCLUDE_DIR}")
 endif()
+
+target_link_libraries(trp PRIVATE trp_ltl)
 
 # Common compile definitions and flags
 target_compile_options(trp PRIVATE -Wall)

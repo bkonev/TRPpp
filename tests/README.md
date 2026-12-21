@@ -32,3 +32,12 @@ This will:
 ```sh
 make
 ```
+
+## LTL input
+
+`tests/ltl/` holds small LTL formulas in both input dialects (see
+`doc/ltl_input.md`); the first line of each file gives the expected answer.
+
+```sh
+./tests/ltl_check.sh                 # any trp++ options can follow
+```

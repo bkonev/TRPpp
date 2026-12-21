@@ -1,0 +1,2 @@
+; expect: Unsatisfiable
+"x y" & G("x y" -> X "x y") & F !"x y"

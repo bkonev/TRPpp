@@ -27,6 +27,7 @@
 /**************************************************************/
 #include <iostream>
 #include <iomanip>
+#include <memory>
 #include <unistd.h>
 #include "adaptor/stl_tim_adaptor.h"
 #include "trim/trim.h"
@@ -43,6 +44,10 @@
 #include "prover/temporalstat.h"
 #include "interrupthandler.h"
 #include "getopt/options.h"
+#include "ltl/translate.h"
+#include <cstdio>
+#include <fstream>
+#include <iterator>
 #include "modules.h"
 #include "misc/tracer.h"
 #include "misc/exception.h"
@@ -99,9 +104,55 @@ int main(int argc, char **argv)
         // parse command line options
         TRPPPOptions cmdOptions(argc, argv);
 
-        // parse the file
-        TRPParser<Builder> parser(cmdOptions.getFileName(),
-                                     cmdOptions.getOrderFileName());
+        // parse the file: SNF clauses as they are, an LTL formula after
+        // its translation into SNF (--snf, --ltl, --auto)
+        std::string snf;   // the translation; read by the parser in place
+        std::unique_ptr<TRPParser<Builder>> parserOwner;
+        bool ltl = cmdOptions.getInputFormat() == InputFormat::ltl;
+        std::string text;
+        if (cmdOptions.getInputFormat() != InputFormat::snf)
+        {
+            std::ifstream in(cmdOptions.getFileName(), std::ios::binary);
+            if (!in)
+            {
+                std::cerr << "Cannot open \"" << cmdOptions.getFileName() << "\"" << std::endl;
+                return 1;
+            }
+            text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            if (cmdOptions.getInputFormat() == InputFormat::automatic)
+                ltl = !Ltl::looksLikeSnf(text);
+        }
+        if (ltl)
+        {
+            Ltl::Options translation;   // -r -s
+            translation.safeNames = true;
+            translation.syntax = cmdOptions.getLtlSyntax() == LtlSyntax::standard
+                ? Ltl::Syntax::Standard : Ltl::Syntax::Trp;
+            if (cmdOptions.isLtlLegacy())
+                translation.improvements = Ltl::Improvements();
+            try
+            {
+                snf = Ltl::translate(text, translation);
+            }
+            catch (const Ltl::Error& e)
+            {
+                std::cerr << "LTL input: " << e.what() << std::endl;
+                return 1;
+            }
+            FILE* input = fmemopen(&snf[0], snf.size(), "r");
+            if (!input)
+            {
+                std::cerr << "Cannot read the translated input" << std::endl;
+                return 1;
+            }
+            parserOwner.reset(new TRPParser<Builder>(input, cmdOptions.getOrderFileName()));
+        }
+        else
+        {
+            parserOwner.reset(new TRPParser<Builder>(cmdOptions.getFileName(),
+                                     cmdOptions.getOrderFileName()));
+        }
+        TRPParser<Builder>& parser = *parserOwner;
         if(parser.parseOk())
         {
             //get the set of clauses

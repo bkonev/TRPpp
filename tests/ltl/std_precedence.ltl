@@ -1,0 +1,2 @@
+; expect: Unsatisfiable (U binds more tightly than &)
+!a U a & G !a

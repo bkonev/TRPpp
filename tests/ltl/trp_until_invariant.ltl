@@ -1,0 +1,2 @@
+; expect: Unsatisfiable (an until under a top-level always, b never true)
+always (a until b) & sometime always ~b

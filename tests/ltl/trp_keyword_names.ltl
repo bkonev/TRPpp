@@ -1,0 +1,2 @@
+; expect: Unsatisfiable (propositions named like SNF keywords)
+order & always (order -> next order) & sometime ~order & and_1

@@ -20,7 +20,7 @@ int trp_errlineno = -1;
 
 DIGIT    [0-9]
 NATURAL  {DIGIT}+
-IDENT    [[:alpha:]][[:alnum:]]*
+IDENT    [[:alpha:]_][[:alnum:]_]*
 
 %%
 

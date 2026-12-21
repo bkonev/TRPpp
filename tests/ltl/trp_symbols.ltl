@@ -1,0 +1,2 @@
+; expect: Satisfiable (symbols of other tools in the trp syntax)
+always (p --> next q) && [] <> r && ! False

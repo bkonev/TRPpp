@@ -1,0 +1,2 @@
+; expect: Satisfiable (q may fail at the start)
+always (p -> next q) & p & sometime ~q & always (q -> next q)

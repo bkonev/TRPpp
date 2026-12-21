@@ -1,0 +1,2 @@
+; expect: Unsatisfiable (GFa is G F a)
+GFa & FG!a

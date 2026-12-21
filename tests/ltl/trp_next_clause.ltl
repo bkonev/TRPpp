@@ -1,0 +1,2 @@
+; expect: Unsatisfiable (next of a clause: the step clauses not p | next a | next b)
+next (a | b) & next ~a & always (b -> ~next c) & next next c & next ~b

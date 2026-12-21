@@ -1,0 +1,2 @@
+; expect: Unsatisfiable (a W b without b is G a)
+a W b & G !b & F !a

@@ -1,0 +1,3 @@
+# expect: Satisfiable
+// a comment, /* another */ and -- a NuSMV one
+F p /* p eventually */ & G (p -> X !p) -- and then not

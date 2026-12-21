@@ -4,6 +4,13 @@ The clausifier translates a formula of propositional linear-time temporal
 logic (LTL) into Separated Normal Form (SNF), the clause set read by TRP++.
 It is written in OCaml and lives in [`mine/`](mine).
 
+TRP++ now contains a C++ port of its propositional part (`src/ltl/`, also
+the program `bin/ltl2snf`), which TRP++ uses for LTL input directly; see
+[../doc/ltl_input.md](../doc/ltl_input.md). By default the port makes a
+smaller SNF; with `--ltl-legacy` (`ltl2snf --legacy`) it produces the same
+SNF as this clausifier for every formula the clausifier accepts, and this
+clausifier is kept as the reference for testing it.
+
 The code is shared with the clausifier for monodic first-order temporal
 logic, so the parser and the translator also handle quantifiers, predicates
 with arguments, Skolemisation and constant flooding. TRP++ uses only the

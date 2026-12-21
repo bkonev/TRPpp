@@ -66,6 +66,11 @@ namespace Exceptions
 // clause C is concluded as it is (Degtyarev, Fisher and Konev, TABLEAUX 2002)
 enum class LoopConclusion { pair, single, both, dfk };
 
+// The input: SNF clauses, an LTL formula, or decided by its first word; and
+// the dialect of an LTL formula
+enum class InputFormat { automatic, snf, ltl };
+enum class LtlSyntax { trp, standard };
+
 class
 TRPPPOptions
 {
@@ -74,6 +79,18 @@ public:
 
     const std::string&
     getFileName() const  { return myFileName; }
+
+    // the input: SNF clauses, an LTL formula, or decided by its first word
+    InputFormat
+    getInputFormat() const { return myInputFormat; }
+
+    // the dialect of an LTL input
+    LtlSyntax
+    getLtlSyntax() const { return myLtlSyntax; }
+
+    // translate an LTL input as the OCaml clausifier (--ltl-legacy)
+    bool
+    isLtlLegacy() const { return myLtlLegacy; }
 
     const std::string&
     getOrderFileName() const  { return myOrderFile; }
@@ -112,6 +129,15 @@ private:
 
     std::string
     myFileName;
+
+    InputFormat
+    myInputFormat;
+
+    LtlSyntax
+    myLtlSyntax;
+
+    bool
+    myLtlLegacy;
 
     std::string 
     myOrderFile;
