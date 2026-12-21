@@ -1,0 +1,2 @@
+-- expect: Unsatisfiable
+G (p xnor q) & G p & F !q

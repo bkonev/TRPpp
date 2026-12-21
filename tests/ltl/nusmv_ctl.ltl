@@ -1,0 +1,2 @@
+-- expect: Error (CTL is refused)
+AG a

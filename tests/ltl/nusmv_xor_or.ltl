@@ -1,0 +1,2 @@
+-- expect: Unsatisfiable (xor is on the level of |: (a | b) xor c)
+a & !b & c & (a | b xor c)

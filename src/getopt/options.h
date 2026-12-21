@@ -69,7 +69,7 @@ enum class LoopConclusion { pair, single, both, dfk };
 // The input: SNF clauses, an LTL formula, or decided by its first word; and
 // the dialect of an LTL formula
 enum class InputFormat { automatic, snf, ltl };
-enum class LtlSyntax { trp, standard };
+enum class LtlSyntax { trp, spot, nusmv };
 
 class
 TRPPPOptions

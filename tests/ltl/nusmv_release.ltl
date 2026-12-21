@@ -1,0 +1,2 @@
+-- expect: Unsatisfiable (a V b: b holds until and when a holds)
+a V b & F !b & G !a

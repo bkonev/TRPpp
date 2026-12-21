@@ -1,0 +1,2 @@
+; expect: Unsatisfiable (X[n], F[n:m], G[n:m] count steps)
+(X[2] a & !X X a) | (G[0:2] b & !(b & X b & X X b)) | (F[1:2] c & !X (c | X c)) | (F[2:$] d & !X X F d)

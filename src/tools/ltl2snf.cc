@@ -26,7 +26,7 @@ namespace
     void
     usage(std::ostream& os)
     {
-        os << "Usage: ltl2snf [-r] [-s | -sfast] [--legacy | --improve=LIST] [--syntax=trp|standard]\n"
+        os << "Usage: ltl2snf [-r] [-s | -sfast] [--legacy | --improve=LIST] [--syntax=trp|spot|nusmv]\n"
               "               [-i infile] [-o outfile]\n"
               "  -r       transform to CNF by renaming (use -r -s for TRP++)\n"
               "  -s       simplify the formula first (-sref is the same)\n"
@@ -37,8 +37,8 @@ namespace
               "  --improve=LIST  only these departures from the OCaml translation\n"
               "           (default: all): share, until, cnf, top, alias, inline, order,\n"
               "           or none (as --legacy); see doc/ltl_input.md\n"
-              "  --syntax input dialect: trp (the clausifier's, the default) or standard\n"
-              "           (Spot's)\n"
+              "  --syntax input dialect: trp (the clausifier's, the default), spot or\n"
+              "           nusmv (the LTL of NuSMV's LTLSPEC); see doc/ltl_input.md\n"
               "  -i, -o   input and output files (default: standard input and output)\n";
     }
 
@@ -86,8 +86,10 @@ main(int argc, char** argv)
         else if (a == "-sfast") { options.simplify = true; options.fast = true; }
         else if (a == "-i" && k + 1 < argc) in = argv[++k];
         else if (a == "-o" && k + 1 < argc) out = argv[++k];
-        else if (a == "--syntax=trp") options.syntax = Ltl::Syntax::Trp;
-        else if (a == "--syntax=standard") options.syntax = Ltl::Syntax::Standard;
+        else if (a.compare(0, 9, "--syntax=") == 0)
+        {
+            if (!Ltl::syntaxByName(a.substr(9), options.syntax)) { usage(std::cerr); return 2; }
+        }
         else if (a == "-h" || a == "--help") { usage(std::cout); return 0; }
         else { usage(std::cerr); return 2; }
     }

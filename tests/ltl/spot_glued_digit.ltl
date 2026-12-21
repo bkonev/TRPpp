@@ -1,0 +1,2 @@
+; expect: Unsatisfiable (FG1 is F G1, the proposition G1)
+FG1 & G !G1

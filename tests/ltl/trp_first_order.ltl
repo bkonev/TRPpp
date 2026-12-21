@@ -1,0 +1,2 @@
+; expect: Error (first-order formulas are refused)
+always p(x)

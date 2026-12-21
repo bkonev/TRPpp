@@ -1,0 +1,2 @@
+-- expect: Error (past-time operators are refused)
+G (a -> Y b)

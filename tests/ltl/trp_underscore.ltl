@@ -1,0 +1,2 @@
+; expect: Unsatisfiable (a name may start with _; also in the SNF)
+_a & always (_a -> next _a) & sometime ~_a

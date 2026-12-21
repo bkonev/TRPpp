@@ -1,0 +1,2 @@
+; expect: Unsatisfiable (* is and, + is or, () is next)
+(a * !a) + (b * ! b) + (() c * !X c)

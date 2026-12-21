@@ -58,10 +58,12 @@ TRPPPOptions::TRPPPOptions(int argc, char** argv)
     if(args_info.ltl_syntax_given)
     {
         const std::string s = args_info.ltl_syntax_arg;
-        if(s == "standard")
-            myLtlSyntax = LtlSyntax::standard;
+        if(s == "spot")
+            myLtlSyntax = LtlSyntax::spot;
+        else if(s == "nusmv")
+            myLtlSyntax = LtlSyntax::nusmv;
         else if(s != "trp")
-            reportFailure("--ltl-syntax must be trp or standard\n");
+            reportFailure("--ltl-syntax must be trp, spot or nusmv\n");
     }
     myLtlLegacy = args_info.ltl_legacy_flag;
 

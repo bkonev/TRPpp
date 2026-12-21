@@ -38,6 +38,7 @@ sometime        return TOK_SOMETIME;
 next            return TOK_NEXT;
 order           return TOK_ORDER;
 {IDENT}         trp_yylval.string = strdup(yytext); return TOK_IDENT;
+[;%#][^\n]*      /* comments: ; % or # to the end of the line */
 [[:space:]\n]+    /* Eat up spaces/endlines */
 
 

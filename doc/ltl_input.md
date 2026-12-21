@@ -12,7 +12,7 @@ clausifier, byte for byte (as `translate.bin -r -s`).
 | `--auto` (default) | SNF if the file starts with `and(` or `order(`, LTL otherwise |
 | `--snf` | SNF clauses |
 | `--ltl` | an LTL formula |
-| `--ltl-syntax=trp\|standard` | the dialect of an LTL formula (below); trp by default |
+| `--ltl-syntax=trp\|spot\|nusmv` | the syntax of an LTL formula (below); trp by default |
 | `--ltl-legacy` | translate as the OCaml clausifier, without the improvements below |
 
 The translator is also a program of its own, `bin/ltl2snf`, with the options
@@ -93,73 +93,203 @@ improvements take the SNF from 33,170 clauses to 19,956. The translation
 itself takes about as long with the improvements as without (120 s and
 119 s for the 7,446 formulas).
 
-## Two dialects
+## Syntax of LTL formulas
 
-The same text can mean different things in different tools: `a U b & c` is
-`(a U b) & c` in Spot, NuSMV and Aalta, while in the clausifier's syntax
-`until` binds most loosely; `a | b -> c` is `(a | b) -> c` in Spot and
-`a | (b -> c)` in the clausifier's syntax. And `F`, `X` or `true` are
-operators in one syntax and ordinary propositions in the other. So the
-translator reads a formula in one of two dialects, never guessing which:
+The same text can mean different things in different tools: `a | b -> c`
+is `a | (b -> c)` for the clausifier and `(a | b) -> c` for Spot, and
+`a U b U c` is `a U (b U c)` for Spot and `(a U b) U c` for NuSMV. There is
+no standard, so TRP++ reads a formula in the syntax of one tool, chosen by
+`--ltl-syntax` (`--syntax` for `ltl2snf`) and never guessed:
 
-- **trp** (the default), the clausifier's syntax: `always`, `sometime`,
-  `next`, `until`, `unless`, `True`, `False` (and `alwaysp`, `sometimep`,
-  which are refused). Its grammar is unchanged, so every formula written
-  for the clausifier means what it meant before. The only extensions are
-  symbols the clausifier rejected, accepted as synonyms: `!`, `&&`, `||`,
-  `[]`, `<>`, `-->` and the others in the table below, and the comments of
-  other tools.
-- **standard**, Spot's syntax (which many other tools read and write),
-  chosen with `--ltl-syntax=standard` (`--syntax=standard` for `ltl2snf`).
+| `--ltl-syntax=` | Syntax |
+|---|---|
+| `trp` (default) | the OCaml clausifier's, as for TRP++ so far |
+| `spot` | Spot's (version 2.17), which most LTL tools read and write |
+| `nusmv` | the LTL of NuSMV's `LTLSPEC` (version 2.7) |
 
-## Operators
+In every syntax the input is one formula; spaces and line breaks do not
+matter except to separate words. Only propositional LTL over the future is
+read: first-order formulas, past-time operators, CTL and PSL are refused
+with a message that says so.
 
-| Meaning | trp | standard (also accepted) |
-|---|---|---|
-| true, false | `True`, `False`, `1`, `0` | `true`, `false`, `TRUE`, `FALSE`, `tt`, `ff`, `1`, `0` |
-| not | `~`, `not`, `!` | `!`, `~`, `not`, `NOT` |
-| and | `&`, `&&`, `/\` | `&`, `&&`, `/\`, `and`, `AND` |
-| or | `\|`, `\|\|`, `\/` | `\|`, `\|\|`, `\/`, `or`, `OR` |
-| implies | `->`, `=>`, `-->` | `->`, `=>`, `-->`, `implies` |
-| equivalent | `<->`, `<=>`, `<-->` | `<->`, `<=>`, `<-->`, `iff`, `equiv`, `xnor` |
-| exclusive or | `^` | `^`, `xor`, `XOR` |
-| always | `always`, `[]` | `G`, `[]`, `globally` |
-| sometime | `sometime`, `<>` | `F`, `<>`, `eventually`, `finally` |
-| next | `next` | `X`, `X[!]` |
-| until | `until` | `U` |
-| unless (weak until) | `unless` | `W` |
-| release | | `R`, `V` (`a R b` = `b W (a & b)`) |
-| strong release | | `M` (`a M b` = `b U (a & b)`) |
+### trp: the OCaml clausifier's syntax
 
-Comments run from `;`, `#`, `//` or `--` to the end of the line, or between
-`/*` and `*/`.
+A **proposition** is a word of letters, digits and `_` that starts with a
+letter, such as `p`, `req_1` or `Grant2`. Words are case sensitive. The
+words below are operators and cannot be propositions, and names starting
+with `NVV` or `NV_V` are reserved for the propositions the translation
+introduces.
 
-Propositions are words of letters, digits and `_` that start with a letter
-or `_`. In the standard dialect, as in Spot, a word that starts with an
-uppercase `F`, `G` or `X` stands for these operators applied to the rest
-(`GFa` is `G F a`), and the single letters `U`, `W`, `R`, `M`, `V` are
-operators; write a proposition with such a name in double quotes (`"Fa"`).
-Names starting with `NVV` or `NV_V` are reserved for the propositions the
-translation introduces.
+| Meaning | Written |
+|---|---|
+| true, false | `True`, `False` |
+| not | `~`, `not` |
+| and | `&` |
+| or | `\|` |
+| implies | `->`, `=>` |
+| equivalent | `<->`, `<=>` |
+| always | `always` |
+| sometime (eventually) | `sometime` |
+| next | `next` |
+| until (strong) | `until` |
+| unless (weak until) | `unless` |
 
-## Precedence
+Parentheses group. The unary operators (`not`, `always`, `sometime`,
+`next`) bind most tightly. The binary ones, from the tightest to the
+loosest: `&`, `->`, `|`, `<->`, `unless`, `until`, each grouping to the
+left. This differs from most other tools:
 
-Unary operators bind most tightly in both dialects. The binary ones, from
-tightest to loosest:
+- `a | b -> c` is `a | (b -> c)`, as `->` binds more tightly than `|`;
+- `a -> b -> c` is `(a -> b) -> c`;
+- `a until b & c` is `a until (b & c)`, and `a until b until c` is
+  `(a until b) until c`.
 
-- **trp**: `&`, `->`, `|`, `<->` (and `^`), `unless`, `until`, all
-  left-associative (note that `->` binds more tightly than `|`);
-- **standard** (Spot's): `U W R M`, `&`, `^`, `|`, then `->` and `<->`
-  together; the temporal ones and `->`, `<->` are right-associative
-  (`a -> b <-> c` is `a -> (b <-> c)`), `&`, `^`, `|` left-associative.
+A **comment** runs from `;` to the end of the line.
 
-Other tools differ from Spot in places. NuSMV, for one, reads `a U b U c`
-as `(a U b) U c`, puts `xor` on the level of `|` (`a | b xor c` is
-`(a | b) xor c`) and makes `<->` bind more tightly than `->`; parenthesize
-such formulas when they come from there.
+**Exceptions**, where TRP++ differs from the clausifier:
 
-## Not supported
+- TRP++ also accepts the following, all of which the clausifier rejects,
+  so no formula the clausifier reads changes its meaning:
+  - the symbols of other tools as synonyms: `!` (not), `&&` and `/\` (and),
+    `||` and `\/` (or), `-->` (implies), `<-->` (equivalent), `[]`
+    (always), `<>` (sometime);
+  - `^` (exclusive or), on the level of `<->`;
+  - `1` and `0` for `True` and `False`;
+  - propositions that start with `_`, such as `_p`, and any text in
+    double quotes as a proposition, such as `"x y"` (renamed in the SNF,
+    see below);
+  - the words `skolem`, `hidden` and `constant`, reserved by the
+    clausifier, as propositions;
+  - comments from `#`, `//` or `--` to the end of the line, and between
+    `/*` and `*/`.
+- TRP++ refuses what the clausifier reads for first-order temporal logic:
+  quantifiers (the clausifier's `!` and `?` with `[x]`), predicates with
+  arguments such as `p(x)`, and the past-time operators `alwaysp` and
+  `sometimep`.
 
-First-order formulas (quantifiers, predicates with arguments), past-time
-operators, PSL and bounded operators (`F[1:3]`), and files with more than
-one formula.
+### spot: Spot's syntax
+
+A **proposition** is a word of letters, digits, `_` and `.` that does not
+start with a digit, such as `p`, `req_1` or `bus.ready`, or any text in
+double quotes, such as `"x y"`. Words are case sensitive.
+
+| Meaning | Written |
+|---|---|
+| true, false | `true`, `True`, `TRUE`, `1`; `false`, `False`, `FALSE`, `0` |
+| not | `!`, `~` |
+| and | `&`, `&&`, `/\`, `*` |
+| or | `\|`, `\|\|`, `\/`, `+` |
+| exclusive or | `xor`, `^` |
+| implies | `->`, `=>`, `-->` |
+| equivalent | `<->`, `<=>`, `<-->` |
+| always | `G`, `[]` |
+| eventually | `F`, `<>` |
+| next | `X`, `()`, `X[!]` |
+| until | `U` |
+| weak until | `W` |
+| release | `R`, `V` (`a R b` is `b W (a & b)`) |
+| strong release | `M` (`a M b` is `b U (a & b)`) |
+| next n times | `X[n]` (`X[2] a` is `X X a`) |
+| within steps n to m | `F[n:m]`, `G[n:m]`; `F[n:$]` and `F[n:]` have no end; `F[3:1]` is `F[1:3]` |
+
+The upper-case letters `F`, `G`, `X`, `U`, `W`, `R`, `V`, `M` are operators,
+other upper-case words are propositions. A word that starts with `F`, `G`
+or `X` stands for these operators applied to the rest, one letter at a
+time, as long as the letter is not followed by a digit: `GFa` is `G F a`,
+`Xa.b` is `X a.b`, but `F1` and `G2` are propositions and `FG1` is `F G1`.
+To use a proposition such as `Fa`, write it in quotes: `"Fa"`. Words such
+as `and`, `or`, `not`, `tt` or `globally` are propositions, as in Spot.
+
+The unary operators bind most tightly. The binary ones, from the tightest
+to the loosest: `U W R M` (grouping to the right), `&`, `xor`, `|`, and
+then `->` and `<->` together (grouping to the right). So `a U b & c` is
+`(a U b) & c`, `a U b U c` is `a U (b U c)`, `a | b xor c` is
+`a | (b xor c)`, and `a -> b <-> c` is `a -> (b <-> c)`.
+
+**Exceptions**: Spot has no comments; TRP++ accepts the comments of the
+trp syntax (`;`, `#`, `//`, `--` to the end of the line, `/* */`), which
+Spot rejects. TRP++ refuses PSL and SERE (`{a;b}`, `[*]`, `|->` and the
+like) and bounded until (`a U[1:2] b`).
+
+### nusmv: NuSMV's LTL
+
+A **proposition** is a word of letters, digits, `_`, `$`, `#` and `-` that
+starts with a letter or `_`, such as `p`, `req-1` or `x$y`. Since `-`
+belongs to a word, write a space before `->`: `a->b` is the word `a-`
+followed by `>`, an error in NuSMV and in TRP++. Words are case sensitive,
+and NuSMV's keywords (`next`, `case`, `MODULE`, `init` and the others)
+cannot be propositions.
+
+| Meaning | Written |
+|---|---|
+| true, false | `TRUE`, `FALSE` |
+| not | `!` |
+| and | `&` |
+| or | `\|` |
+| exclusive or | `xor` |
+| equivalent | `<->`, `xnor` |
+| implies | `->` |
+| always | `G` |
+| eventually | `F` |
+| next | `X` |
+| until | `U` |
+| release | `V` (`a V b` is `!(!a U !b)`) |
+
+The formula may start with `LTLSPEC`, as in a NuSMV model. The unary
+operators bind most tightly. The binary ones, from the tightest to the
+loosest: `U V`, `&`, then `|`, `xor` and `xnor` on one level, `<->`, all
+grouping to the left, and last `->`, grouping to the right. So
+`a U b U c` is `(a U b) U c`, `a | b xor c` is `(a | b) xor c`, and
+`a <-> b -> c` is `(a <-> b) -> c`. A comment runs from `--` to the end of
+the line, or from `/--` to `--/`.
+
+**Exceptions**: TRP++ refuses NuSMV's past-time operators (`Y`, `Z`, `H`,
+`O`, `S`, `T`), CTL (`A`, `E`, `AG`, `EX` and the others), bounded
+operators (`G [1,3]`), and everything that is not about Boolean
+propositions: comparisons (`x = 1`), arithmetic, `case`, `next(x)`,
+numbers (in NuSMV `1` is not `TRUE`), module instances (`m.x`) and arrays
+(`a[1]`).
+
+### Names in the SNF
+
+The SNF names a proposition by a word of letters, digits and `_` that
+starts with a letter or `_`. A proposition whose name is not such a word,
+such as `a.b` (Spot), `req-1` (NuSMV) or `"x y"`, gets one: each other
+character becomes `_`, and if that name is taken, `_1`, `_2` and so on
+follow (`a.b` becomes `a_b`, or `a_b_1` if the formula also has `a_b`).
+trp++ also renames a proposition named like a word of the SNF syntax
+(`and`, `or`, `not`, `always`, `sometime`, `next`, `order`) by adding `_`.
+Answers and proofs speak of the SNF names.
+
+## SNF input
+
+A set of SNF clauses, TRP++'s own input, is written as
+
+```
+and([
+  or([p, not q]),
+  always(or([not p, q])),
+  always(or([not p, next(q), next(not r)])),
+  always(or([not q, sometime(r)]))
+]).
+```
+
+The clauses are separated by commas and the list ends with `]).`:
+
+- an **initial** clause, true at the start: `or([l1, ..., ln])`;
+- a **universal** clause, true at all times: `always(or([l1, ..., ln]))`;
+- a **step** clause: `always(or([l1, ..., ln, next(m1), ..., next(mk)]))`,
+  the present literals first, then at least one `next`;
+- an **eventuality** clause:
+  `always(or([l1, ..., ln, sometime(m)]))`, with one `sometime` last.
+
+A literal is a proposition `p` or its negation `not p` (also `not(p)`). A
+proposition is a word of letters, digits and `_` that starts with a letter
+or `_`, other than `and`, `or`, `not`, `always`, `sometime`, `next` and
+`order`. Comments run from `;`, `%` or `#` to the end of the line. The
+file may start with `order([p, q, ...]).`, an ordering of the propositions
+(as does the file given by `-o`).
+
+TRP++ used to reject `_` in names and comments in SNF files; it accepts
+both now, so the SNF it translates from a formula with `_` in its names
+can be read back.

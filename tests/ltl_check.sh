@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Runs trp++ on the LTL tests in tests/ltl and compares the answers with the
-# "expect:" line of each file. Files named std_* are in the standard syntax
-# (--ltl-syntax=standard), the others in the clausifier's (the default).
+# "expect:" line of each file. Files named spot_* are in Spot's syntax
+# (--ltl-syntax=spot), nusmv_* in NuSMV's (--ltl-syntax=nusmv), the others
+# in the clausifier's (the default). "expect: Error" means trp++ must refuse
+# the input.
 # Arguments are passed on to trp++; with --ltl-legacy, the files marked
 # "share-only" (out of reach of the legacy translation) are skipped.
 set -u
@@ -16,8 +18,13 @@ for f in "$ROOT_DIR"/tests/ltl/*.ltl; do
   total=$((total + 1))
   expect=$(grep -m1 -o 'expect: [A-Za-z]*' "$f" | cut -d' ' -f2)
   syntax=()
-  case "$(basename "$f")" in std_*) syntax=(--ltl-syntax=standard) ;; esac
+  case "$(basename "$f")" in
+    spot_*) syntax=(--ltl-syntax=spot) ;;
+    nusmv_*) syntax=(--ltl-syntax=nusmv) ;;
+  esac
   got=$("$BIN" -q ${syntax[@]+"${syntax[@]}"} "$@" "$f" 2>&1 | head -1)
+  # expect: Error means the input is refused
+  if [ "$expect" = Error ] && [ "${got#LTL input: }" != "$got" ]; then got=Error; fi
   if [ "$got" != "$expect" ]; then
     echo "FAIL $(basename "$f"): expected $expect, got $got"
     fail=$((fail + 1))

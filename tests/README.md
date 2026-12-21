@@ -35,8 +35,11 @@ make
 
 ## LTL input
 
-`tests/ltl/` holds small LTL formulas in both input dialects (see
-`doc/ltl_input.md`); the first line of each file gives the expected answer.
+`tests/ltl/` holds small LTL formulas in the three input syntaxes (see
+`doc/ltl_input.md`): files named `spot_*` and `nusmv_*` are read with
+`--ltl-syntax=spot` and `--ltl-syntax=nusmv`, the others in the default
+syntax. A line of each file gives the expected answer (`expect: Error` for
+an input that must be refused).
 
 ```sh
 ./tests/ltl_check.sh                 # any trp++ options can follow

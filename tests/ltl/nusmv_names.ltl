@@ -1,0 +1,4 @@
+-- expect: Satisfiable (a-b, a_b and a$b are different propositions)
+/-- a comment
+   over two lines --/
+a-b & !a_b & !a$b & G (TRUE -> !FALSE)

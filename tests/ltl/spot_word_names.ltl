@@ -1,0 +1,2 @@
+; expect: Satisfiable (in Spot, tt and and are propositions, not true and a connective)
+!tt & !and

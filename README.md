@@ -2,16 +2,16 @@
 
 Temporal resolution prover implemented in C++.
 
-TRP++ reads a formula of propositional linear-time temporal logic (LTL), in
-the syntax of its clausifier (the default) or, with `--ltl-syntax=standard`,
-in that of Spot, NuSMV, Aalta, BLACK and other tools, or a set of clauses in
-separated normal form (SNF), its own input format; see
-[doc/ltl_input.md](doc/ltl_input.md):
+TRP++ reads a formula of propositional linear-time temporal logic (LTL) or
+a set of clauses in separated normal form (SNF), its own input format. A
+formula is read in the syntax of the OCaml clausifier (the default), of
+Spot, or of NuSMV; see [doc/ltl_input.md](doc/ltl_input.md):
 
 ```sh
 trp++ formula.ltl                          # LTL or SNF, decided by the first word
 trp++ --ltl formula.ltl
-trp++ --ltl-syntax=standard spot.ltl       # G, F, X, U, W, R, M ...
+trp++ --ltl-syntax=spot spot.ltl           # G, F, X, U, W, R, M ...
+trp++ --ltl-syntax=nusmv nusmv.ltl         # G, F, X, U, V, TRUE, FALSE ...
 trp++ --snf clauses.trp
 ```
 

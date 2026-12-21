@@ -1,0 +1,2 @@
+-- expect: Unsatisfiable (<-> binds more tightly than ->: (a <-> b) -> c)
+!a & !b & c & !(a <-> b -> c)

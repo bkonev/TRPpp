@@ -126,8 +126,8 @@ int main(int argc, char **argv)
         {
             Ltl::Options translation;   // -r -s
             translation.safeNames = true;
-            translation.syntax = cmdOptions.getLtlSyntax() == LtlSyntax::standard
-                ? Ltl::Syntax::Standard : Ltl::Syntax::Trp;
+            translation.syntax = cmdOptions.getLtlSyntax() == LtlSyntax::spot ? Ltl::Syntax::Spot
+                : cmdOptions.getLtlSyntax() == LtlSyntax::nusmv ? Ltl::Syntax::NuSMV : Ltl::Syntax::Trp;
             if (cmdOptions.isLtlLegacy())
                 translation.improvements = Ltl::Improvements();
             try

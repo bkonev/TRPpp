@@ -1,0 +1,2 @@
+-- expect: Error (not propositional)
+G (x = 1)
