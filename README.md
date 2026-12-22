@@ -32,19 +32,22 @@ The defaults are the options that solved most formulas in our benchmarks:
 | `--induction-candidates` | `on` (SAT-based) | adds invariants of the initial states before the first saturation |
 | `--induction-aug` | `pending` (SAT-based) | adds invariants before the first loop search |
 | lasso search | on (SAT-based) | looks for a model with a SAT solver in a second thread; `--no-lasso` turns it off |
+| `--counting` | `thread` (SAT-based) | tries to refute the input by counting, in a third thread; `off` turns it off |
 
 The SAT-based ones need a build with [CaDiCaL](#cadical); without it they are
 off. To search as TRP++ did before these options:
 
 ```sh
-trp++ --no-lasso --select-by=DFS --induction-candidates=off --induction-aug=off --relevant-loops=off clauses.trp
+trp++ --no-lasso --counting=off --select-by=DFS --induction-candidates=off --induction-aug=off --relevant-loops=off clauses.trp
 ```
 
-`--counting` (SAT-based, off by default) tries to refute the input by showing
-that the eventualities can only be fulfilled a bounded number of times
-(k-liveness). It solves some hard unsatisfiable formulas that the default search
-does not, but costs time on the others. With `--counting-certificate=FILE` it
-writes a certificate, which `tools/check_counting.py` checks independently.
+The threads run next to resolution, and the first answer wins. The counting rule
+(k-liveness) shows that the eventualities can only be fulfilled a bounded number
+of times. (`--counting=early` or `late` runs it before or during the search
+instead.) If it is the one to answer, `--counting-certificate=FILE` writes a
+certificate, which `tools/check_counting.py --input clauses.trp FILE` checks
+independently against the input. For answers by resolution only, use
+`--counting=off`.
 
 `trp++ --help` lists all options.
 

@@ -255,15 +255,16 @@ int main(int argc, char **argv)
         }
         bool result = prover.search(cmdOptions);
 #ifdef TRP_HAVE_CADICAL
+        if (SignalHandling::answered().test_and_set())
+        {
+            // the lasso search or the counting thread is reporting
+            SignalHandling::waitForTheEnd();
+        }
         if (lasso)
         {
-            if (SignalHandling::answered().test_and_set())
-            {
-                // the lasso search is reporting
-                SignalHandling::waitForTheEnd();
-            }
             lasso->stop();
         }
+        prover.stopThreads();
 #endif
         alarm(0);
         timer.stop();

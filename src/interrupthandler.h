@@ -41,8 +41,9 @@ namespace SignalHandling
 {
     using ProcessFn = void (*)(int);
 
-    // With the lasso search (unless --no-lasso) two threads may find the answer: the first one to set
-    // this flag reports and ends the program, the other one says nothing
+    // With the lasso search (unless --no-lasso) and the counting thread
+    // (--counting=thread) several threads may find the answer: the first one
+    // to set this flag reports and ends the program, the others say nothing
     inline std::atomic_flag& answered()
     {
         static std::atomic_flag flag = ATOMIC_FLAG_INIT;

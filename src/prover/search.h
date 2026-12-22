@@ -43,6 +43,9 @@
 #include "modules.h"
 #include "interrupthandler.h"
 #include <algorithm>
+#include <chrono>
+#include <iomanip>
+#include <iostream>
 #include <set>
 #include <utility>
 #include <vector>
@@ -101,6 +104,10 @@ namespace TemporalProver
             {
                 myInductionAug->outputStatistics(os);
             }
+            if (myCountingThread)
+            {
+                myCountingThread->outputStatistics(os);
+            }
             if (myCountingEarly)
             {
                 myCountingEarly->outputStatistics(os);
@@ -109,6 +116,16 @@ namespace TemporalProver
             {
                 myCounting->outputStatistics(os);
             }
+#endif
+        }
+
+        // ends the searches that run in threads of their own
+        void
+        stopThreads()
+        {
+#ifdef TRP_HAVE_CADICAL
+            if (myCountingThread)
+                myCountingThread->stop();
 #endif
         }
 
@@ -156,6 +173,8 @@ namespace TemporalProver
         // after augmentation, kept for their statistics
         std::unique_ptr<CountingRule<ClauseSet>> myCountingEarly;
         std::unique_ptr<CountingRule<ClauseSet>> myCounting;
+        // --counting=thread: the counting rule next to this search
+        std::unique_ptr<CountingThread<ClauseSet>> myCountingThread;
 #endif
         // eventuality literals (proposition, sign) whose frame search ran
         // out of budget: breadth-first search for them from then on
@@ -196,8 +215,49 @@ namespace TemporalProver
         // first, trying to solve by pure step resolution
         ClauseSet::setMode(ClauseSet::normal);
 #ifdef TRP_HAVE_CADICAL
-        // the induction rule goes first: its invariants also prune the
-        // initial saturation
+        const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+        // The counting rule before the first saturation works on the input
+        // clauses, copied before any other rule adds to them: the premises
+        // of its certificate are then clauses of the input, and not
+        // invariants that the certificate does not justify.
+        if (options.isCountingThread())
+        {
+            // The counting rule before the first saturation (see below),
+            // but next to the search: it concludes the empty clause from a
+            // copy of the input, so if it succeeds, the input is
+            // unsatisfiable whatever the search has done meanwhile. The
+            // first to finish answers.
+            myCountingThread.reset(new CountingThread<ClauseSet>(myClauseSet));
+            const bool quiet = options.isQuiet();
+            const bool profile = options.isProfile();
+            myCountingThread->start(options.getCountingBudget(), options.getCountingMaxRounds(),
+                    options.getCountingCertificate(),
+                    [quiet, profile, start](const CountingRule<ClauseSet>& rule)
+                {
+                    const double seconds = std::chrono::duration<double>(
+                            std::chrono::steady_clock::now() - start).count();
+                    std::cout << "Unsatisfiable" << std::endl;
+                    if (!quiet)
+                    {
+                        std::cout << "Elapsed time " << std::fixed << std::setprecision(3)
+                            << seconds << "s" << std::endl;
+                        rule.outputStatistics(std::cout);
+                    }
+                    if (profile)
+                        std::cout << "Profile: counting-rounds "
+                            << rule.getStatistics().rounds << std::endl;
+                    std::cout.flush();
+                    std::_Exit(0);
+                });
+        }
+        if (options.isCountingEarly())
+        {
+            myCountingEarly.reset(new CountingRule<ClauseSet>());
+            myCountingEarly->prepare(myClauseSet,
+                    std::vector<typename CountingRule<ClauseSet>::Waiting>(), true);
+        }
+        // the induction rule goes before saturation: its invariants also
+        // prune it
         if (options.isInductionCandidates())
         {
             // The cheap form of the induction rule: the candidates are
@@ -238,11 +298,8 @@ namespace TemporalProver
             // end on large inputs: it defines waiting literals of its own
             // from the eventuality clauses (see countingrule.h) and leaves
             // the clause set alone unless it concludes the empty clause.
-            myCountingEarly.reset(new CountingRule<ClauseSet>());
-            if (myCountingEarly->apply(myClauseSet,
-                        std::vector<typename CountingRule<ClauseSet>::Waiting>(),
-                        options.getCountingBudget(), options.getCountingMaxRounds(),
-                        options.getCountingCertificate(), true))
+            if (myCountingEarly->run(options.getCountingBudget(),
+                        options.getCountingMaxRounds(), options.getCountingCertificate()))
             {
                 myClauseSet.push_back(ClauseSet::make_uclause(
                             typename ClauseSet::LiteralList(), myCountingEarly->getInfo()));

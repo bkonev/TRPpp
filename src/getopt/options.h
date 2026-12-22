@@ -84,6 +84,10 @@ enum class LoopSearchMethod { bfs, frames };
 // inside the loop-mode saturation)
 enum class RelevantLoops { off, count, candidates, lhs };
 
+// Seconds that stand for no limit. (Not infinity: the build uses
+// -ffast-math, which does not support it.)
+constexpr double noTimeLimit = 1e9;
+
 class
 TRPPPOptions
 {
@@ -166,17 +170,17 @@ public:
     bool
     isInductionCandidates() const { return myInductionCandidates; }
 
-    // apply the counting rule (--counting) before the first saturation
-    // and/or after augmentation, each time within this many seconds, for
-    // up to this many rounds; write its certificate to this file ("" for
-    // none)
+    // apply the counting rule (--counting) in a thread next to the search (the default),
+    // or before the first saturation and/or after augmentation; each time
+    // within this many seconds (noTimeLimit: no limit), for up to this many
+    // rounds; write its certificate to this file ("" for none)
     bool
-    isCounting() const { return myCountingEarly || myCountingLate; }
+    isCountingThread() const { return myCountingThread; }
     bool
     isCountingEarly() const { return myCountingEarly; }
     bool
     isCountingLate() const { return myCountingLate; }
-    int
+    double
     getCountingBudget() const { return myCountingBudget; }
     unsigned long
     getCountingMaxRounds() const { return myCountingMaxRounds; }
@@ -280,12 +284,15 @@ private:
     myInductionCandidates;
 
     bool
+    myCountingThread = false;
+
+    bool
     myCountingEarly = false;
 
     bool
     myCountingLate = false;
 
-    int
+    double
     myCountingBudget = 10;
 
     unsigned long

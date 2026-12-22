@@ -166,9 +166,11 @@ TRPPPOptions::TRPPPOptions(int argc, char** argv)
 #ifdef TRP_HAVE_CADICAL
     std::string inductionAug("pending");
     std::string inductionCandidates("on");
+    std::string counting("thread");
 #else
     std::string inductionAug("off");
     std::string inductionCandidates("off");
+    std::string counting("off");
 #endif
     if(args_info.induction_aug_given)
     {
@@ -194,18 +196,27 @@ TRPPPOptions::TRPPPOptions(int argc, char** argv)
     myInductionCandidates = (inductionCandidates == "on");
     if(args_info.counting_given)
     {
-        const std::string when = args_info.counting_arg ? args_info.counting_arg : "both";
-        if(when != "early" && when != "late" && when != "both")
-        {
-            reportFailure("Illegal value for the \"counting\" option: " + when + "\n");
-        }
-        myCountingEarly = (when == "early" || when == "both");
-        myCountingLate = (when == "late" || when == "both");
+        // without a value: thread
+        counting = args_info.counting_arg ? args_info.counting_arg : "thread";
     }
+    if(counting != "off" && counting != "thread" && counting != "early"
+            && counting != "late" && counting != "both")
+    {
+        reportFailure("Illegal value for the \"counting\" option: " + counting + "\n");
+    }
+    // the thread, like the lasso search, ends the program without a
+    // saturated clause set to show
+    myCountingThread = (counting == "thread" && !myShowResult);
+    myCountingEarly = (counting == "early" || counting == "both");
+    myCountingLate = (counting == "late" || counting == "both");
     myCountingBudget = args_info.counting_budget_arg;
     if(myCountingBudget < 0)
     {
         reportFailure("--counting-budget must not be negative\n");
+    }
+    if(myCountingThread && !args_info.counting_budget_given)
+    {
+        myCountingBudget = noTimeLimit;
     }
     if(args_info.counting_max_rounds_arg < 1)
     {
@@ -217,7 +228,7 @@ TRPPPOptions::TRPPPOptions(int argc, char** argv)
         myCountingCertificate = args_info.counting_certificate_arg;
     }
 #ifndef TRP_HAVE_CADICAL
-    if(myCountingEarly || myCountingLate)
+    if(myCountingThread || myCountingEarly || myCountingLate)
     {
         reportFailure("--counting needs a TRP++ built with CaDiCaL\n");
     }

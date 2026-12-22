@@ -201,14 +201,16 @@ Built apart from the main line and merged on 22 December 2026. The new code is i
 one `friend` line in `inductionrule.h`.
 
 **Options.**
-- `--counting[=early|late|both]`, default `both`:
+- `--counting[=thread|early|late|both|off]`. `thread` is on by default since 22 December 2026 in a
+  build with CaDiCaL (Section 13). The results of this section are for `both`:
+  - `thread` does what `early` does, but next to the search, in a thread of its own (Section 12).
   - `early` applies the rule before the first saturation, with waiting literals of its own:
     `D or l or w_l` and `not w_l or next(l or w_l)` for each eventuality clause.
   - `late` applies it after augmentation and its saturation (after `--induction-aug` if that is
     given), with augmentation's waiting literals.
   - `both` runs `late` only if `early` fails.
-- `--counting-budget` (seconds per application, default 10). The final check may take as long
-  again.
+- `--counting-budget` (seconds per application, default 10; no limit for `thread` unless given). The
+  final check may take as long again.
 - `--counting-max-rounds` (default 8). The bounds tried are R = 1, 2, 4, ... up to this.
 - `--counting-certificate=FILE`: write the certificate of a successful application.
 
@@ -331,7 +333,101 @@ thread, which also ran in these measurements). Five Linux machines, 3 runs per m
 - No wrong answer. Fuzzing: 2,485 problems, no answer changed, and all 1,128 unsatisfiable ones gave a
   certificate that `check_counting.py --layers` accepts.
 
-## 12. Files
+## 12. Counting in a thread of its own
+
+`--counting=thread` (also `--counting` without a value) is `early` next to the search instead of
+before it. The first of resolution, the lasso search and counting to finish answers.
+
+**How it works.**
+- `CountingThread` (in `countingrule.h`) copies the clause set, the eventualities and the names of the
+  propositions before the thread starts. (For the results below, after `--induction-candidates` had
+  added its invariants; before it since Section 13.) The thread reads nothing of the prover. The input is unsatisfiable if the copy is, whatever the search
+  has done meanwhile, so it needs no synchronisation.
+- It has no time limit unless `--counting-budget` is given. It gives up after `--counting-max-rounds`,
+  or when the process uses 1 GB (or half of `ulimit -v`), as the lasso search does.
+- It claims the answer before it writes the certificate, so that the file is never cut off. There is a
+  certificate only if counting is the one to answer.
+- It is off with `-r`, which has to print the saturated clause set.
+
+**Results** (Linux machines, defaults of 22 December with and without the thread, lasso thread on, 2 formulas
+at a time on 8 cores, 2 GB). No answer differs from LS4's.
+
+| | Defaults | With `early` | With `thread` |
+|---|---|---|---|
+| The 88 hard formulas, 60 s: unsatisfiable solved | 45 | 51 | 55 |
+| (satisfiable solved) | 2 | 2 | 2 |
+| Wall time on the 45 both solve | 127 s | 16 s | 7 s |
+
+| Full set, 4,267 formulas, 10 s | Defaults | With `thread` |
+|---|---|---|
+| Solved | 4,221 | 4,227 |
+| Wall time on the 3,879 satisfiable ones | 69 s | 75 s |
+| Wall time on the 341 unsatisfiable ones both solve | 37 s | 26 s |
+| CPU time, all formulas | 1,084 s | 1,455 s |
+
+| Full set, all threads on one core, 10 s | Defaults | With `thread` |
+|---|---|---|
+| Solved | 4,220 | 4,224 |
+| Wall time on the 3,878 satisfiable ones both solve | 143 s | 195 s |
+| Wall time on the 341 unsatisfiable ones both solve | 65 s | 55 s |
+
+- Gained in the 88: O2formula 200 to 900, phltl_7_6 and rozier P0.7N4L100_9; none lost.
+- Lost in the full set: rozier P0.95N1L90_6, which takes about 9.7 s of the 10 s without the thread. (On
+  an idle machine: 8.1 s without, 8.3 to 8.5 s with it.) On one core: lift_b_f_l_17 (7.3 s without).
+- The full set was run twice with the two arms in opposite orders, since the second run of a formula
+  finds the file cached. The table has the run with the thread first, which is the less favourable.
+- What the thread costs is CPU time, mostly on formulas that nothing solves within the limit.
+- The 88 and the first run of the full set are from the build before the correction below.
+
+**Stopping CaDiCaL.** CaDiCaL 3 returns -1, not 0, when it is stopped in the "lucky" phases at the
+start of a call. The IC3 engine took this for "unsatisfiable", and the final check for "failed". With
+the thread, which is stopped whenever resolution answers first, this showed as a false warning that the
+final check had failed. The induction rule could meet it too, when its budget ran out. No answer
+was ever at risk, since nothing is concluded without the final check, but a run of the rule could be
+lost. All calls now go through `solveWith` in `inductionrule.h`.
+
+**Checks.** ThreadSanitizer (macOS; CaDiCaL itself was not instrumented) finds no data race. Fuzzing with
+the correction: 13,653 problems, each with three option sets; no answer differs, and all 2,773
+certificates are accepted by `check_counting.py --layers`.
+
+## 13. On by default, and certificates that rest on the input
+
+**The gap.** The rule used to copy the clause set after the induction rule had added its invariants, so
+a certificate could have premises that are not clauses of the input: 4 of 36 for lift_b_l_10, 2 of 29
+for lift_l_9, 1 of 88 for phltl_6_5. They are consequences of the input, but the certificate did not show
+why. Now `thread` and `early` copy the input before any other rule adds to it. Houdini finds the
+invariants that counting needs again, and they are then part of the certificate's own invariant.
+`late` works on the augmented clause set, so its certificates still rest on derived clauses.
+
+**The check.** `check_counting.py --input FILE` also tests that every premise and every eventuality
+clause is a clause of the problem. A certificate that passes refutes the input on its own, and with
+`--layers` it is a temporal resolution refutation with R loops. For an LTL formula, FILE is the output of
+`ltl2snf`, so the translation itself is not covered. `tests/counting_invariant.in` is a small problem
+where the earlier version fails this check.
+
+**Results** (Linux machines, as in Section 12; the thread first, on files not yet cached). No answer differs from
+LS4's.
+
+| Full set, 4,267 formulas, 10 s | `--counting=off` | Default |
+|---|---|---|
+| Solved | 4,221 | 4,226 |
+| Wall time on the 3,879 satisfiable ones | 73 s | 81 s |
+| Wall time on the 341 unsatisfiable ones both solve | 36 s | 25 s |
+| CPU time, all formulas | 1,086 s | 1,457 s |
+
+- The previous version, run at the same time, solves the same 4,226 formulas.
+- The 88 hard formulas, 60 s: 55 unsatisfiable ones solved, against 56 by the previous version. The
+  difference is O2formula1000, close to the limit with two formulas running at a time; alone, both
+  versions take 39.6 s.
+- Fuzzing: 2,240 problems with four option sets each. No answer differs, and all 2,036 certificates pass
+  with `--layers --input`.
+
+**What is still missing for proofs.** Whichever thread finishes first answers, so the same formula may
+be refuted by counting once and by resolution the next time (`--counting=off` gives resolution only).
+Resolution does not write a complete proof yet: parents of clauses are deleted, and a loop conclusion
+does not record its loop.
+
+## 14. Files
 
 Scripts and results: `<bench>/rw/trp_klive` on a Linux machine (`kl.py` rewriting, `run.py` driver,
 `layers.py` certificate check, `u88_*.csv`, `cu.csv`, `cs.csv`, `ls4.csv`, `static.csv`).

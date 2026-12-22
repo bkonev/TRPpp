@@ -1,0 +1,13 @@
+; "on" is true at the start and stays true. That is an invariant that the
+; induction rule concludes, and it is needed to refute the two eventualities,
+; which bring latches that contradict each other while "on" holds.
+and([
+or([on]),
+always(or([not on, next(on)])),
+always(or([sometime(p)])),
+always(or([sometime(q)])),
+always(or([not p, lp])),
+always(or([not q, lq])),
+always(or([not lp, next(lp)])),
+always(or([not lq, next(lq)])),
+always(or([not on, not lp, not lq]))]).

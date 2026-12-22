@@ -18,6 +18,7 @@
 #ifdef TRP_HAVE_CADICAL
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <iostream>
@@ -28,6 +29,7 @@
 #include <unordered_map>
 #include <vector>
 #include <cadical.hpp>
+#include "misc/memoryguard.h"
 #include "interrupthandler.h"
 #include "stl_tim/attribute.h"
 
@@ -65,6 +67,52 @@ namespace TemporalProver
         bool pendingSkipped = false;          // clause set too large for the candidate pass
         double pendingSeconds = 0;
     };
+
+    // Tells a rule that runs in a thread of its own to stop: on request,
+    // or when the process uses too much memory (looked at every 10 ms).
+    // Only that thread calls stopped.
+    class StopCondition
+    {
+    public:
+        explicit StopCondition(unsigned long maxMemory) : myMemory(maxMemory) { }
+
+        void
+        request() { myRequested = true; }
+
+        // whether it was the memory
+        bool
+        isFull() const { return myFull; }
+
+        bool
+        stopped()
+        {
+            if (myRequested || myFull)
+                return true;
+            const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+            if (now < myNext)
+                return false;
+            myNext = now + std::chrono::milliseconds(10);
+            if (!myMemory.exceeded())
+                return false;
+            myFull = true;
+            return true;
+        }
+
+    private:
+        MemoryGuard myMemory;
+        std::atomic<bool> myRequested{false};
+        std::atomic<bool> myFull{false};
+        std::chrono::steady_clock::time_point myNext;
+    };
+
+    // 10 (satisfiable), 20 (unsatisfiable) or 0 (stopped). CaDiCaL 3 gives
+    // -1, not 0, when it is stopped early in a call (in its "lucky" phases)
+    inline int
+    solveWith(CaDiCaL::Solver& solver)
+    {
+        const int r = solver.solve();
+        return (r == 10 || r == 20) ? r : 0;
+    }
 
     // The induction rule. Let I be a set of clauses over the propositions of
     // the clause set such that
@@ -200,18 +248,25 @@ namespace TemporalProver
             }
         };
 
-        // stops the solver at a deadline or on a signal
+        // stops the solver at a deadline or on a signal. In a thread of
+        // its own (stop is given) the rule leaves signals to the prover's
+        // thread and stops when told to
         struct Terminator : public CaDiCaL::Terminator
         {
             const Clock* clock = nullptr;
             double deadline = 0;
+            StopCondition* stop = nullptr;
             bool
             terminate() override
             {
-                return SignalHandling::pendingSignal() != 0
-                    || (clock && clock->seconds() > deadline);
+                if (stop ? stop->stopped() : SignalHandling::pendingSignal() != 0)
+                    return true;
+                return clock && clock->seconds() > deadline;
             }
         };
+
+        // the stop condition for the rule's own solvers (0: signals)
+        StopCondition* myStop = nullptr;
 
         InductionStatistics myStats;
         std::unordered_map<long, int> myPropositionIndex;
@@ -488,7 +543,7 @@ namespace TemporalProver
                 return 0;
             }
             ++calls;
-            return mySolver.solve();
+            return solveWith(mySolver);
         }
 
         void
@@ -597,6 +652,7 @@ namespace TemporalProver
         Terminator terminator;
         terminator.clock = &clock;
         terminator.deadline = deadline;
+        terminator.stop = myStop;
         CaDiCaL::Solver solver;
         solver.connect_terminator(&terminator);
         const int n = static_cast<int>(myPropositions.size());
@@ -653,7 +709,7 @@ namespace TemporalProver
             solver.assume(actInit);
             for (PLit p : cube) solver.assume(X(p));
             ++myStats.solverCalls;
-            int r = solver.solve();
+            int r = solveWith(solver);
             if (r == 0) return -1;
             if (r != 20) return 0;
             collect();
@@ -663,7 +719,7 @@ namespace TemporalProver
             solver.assume(actInvariant);
             for (PLit p : cube) solver.assume(Y(p));
             ++myStats.solverCalls;
-            r = solver.solve();
+            r = solveWith(solver);
             if (r == 0) return -1;
             if (r != 20) return 0;
             collect();
@@ -906,7 +962,7 @@ namespace TemporalProver
             // (the solver is not used again after a stop)
             if (terminator.terminate()) return 0;
             ++myStats.solverCalls;
-            return solver.solve();
+            return solveWith(solver);
         };
         // is the cube true at x in the model?
         auto holdsAt = [&solver](const Cube& cube, int shift) {
@@ -1062,7 +1118,7 @@ namespace TemporalProver
                 if (j != i && kept[j]) solver.assume(selector[j]);
             for (PLit p : blocked[i]) solver.assume(p);
             ++myStats.solverCalls;
-            const int r = solver.solve();
+            const int r = solveWith(solver);
             if (r == 0) break;
             if (r == 20) kept[i] = 0;
         }
@@ -1197,7 +1253,7 @@ namespace TemporalProver
             {
                 while (state.size() <= d) extend();
                 ++myStats.solverCalls;
-                if (bmc.solve() != 10) break;
+                if (solveWith(bmc) != 10) break;
                 depth = static_cast<int>(d);
                 harvest(d);
             }
@@ -1213,7 +1269,7 @@ namespace TemporalProver
                     {
                         bmc.assume(at(static_cast<size_t>(d), l));
                         ++myStats.solverCalls;
-                        const int r = bmc.solve();
+                        const int r = solveWith(bmc);
                         if (r == 10) { harvest(static_cast<size_t>(d)); break; }
                         if (r == 0) break;
                     }

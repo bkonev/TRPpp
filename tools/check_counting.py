@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks a certificate of the counting rule (trp++ --counting-certificate=FILE).
 
-    check_counting.py [--solver PATH] [--layers] CERTIFICATE
+    check_counting.py [--solver PATH] [--layers] [--input FILE] CERTIFICATE
 
 The certificate states that no path of the database from an initial state
 completes R rounds of the eventualities. This script checks it with its own
@@ -27,14 +27,21 @@ Before saturation the waiting literals are the rule's own (cnt_w<j>), defined
 from the eventuality clauses listed in the certificate; the checker rebuilds
 these definitions too.
 
-What is not checked here: that the premises and the eventuality clauses
-belong to the input or follow from it (they are clauses of TRP++'s database,
-derived by resolution, augmentation and the other rules, and named by their
-ids), and, after augmentation, that each goal (l, w) is an eventuality literal
-with its waiting literal.
+With --input FILE (the problem, as SNF clauses; for an LTL formula, the output
+of ltl2snf) it also checks that every premise and every eventuality clause is a
+clause of the input. The certificate then refutes the input on its own. This
+holds for --counting=thread (the default) and early, which work on the input
+clauses.
+
+What is not checked otherwise: that the premises and the eventuality clauses
+belong to the input or follow from it. After augmentation (--counting=late)
+they are clauses of TRP++'s database, derived by resolution, augmentation and
+the other rules, and named by their ids; nor is it checked then that each goal
+(l, w) is an eventuality literal with its waiting literal.
 """
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -68,6 +75,75 @@ def parse(path):
         else:
             raise ValueError('unknown line: ' + line.strip())
     return cert
+
+
+def read_snf(path):
+    """The clauses of a problem, as sets: (kind, now, next) for initial,
+    universal and step clauses, and (present, literal) for eventuality
+    clauses."""
+    text = re.sub(r'[;%#][^\n]*', ' ', open(path).read())
+    tokens = re.findall(r'[A-Za-z_]\w*|[()\[\],.]', text)
+    if ''.join(tokens) != re.sub(r'\s+', '', text):
+        raise ValueError('not a set of SNF clauses: ' + path)
+    clauses, eventualities = set(), set()
+    pos = 0
+
+    def take(*expected):
+        nonlocal pos
+        for t in expected:
+            if pos >= len(tokens) or tokens[pos] != t:
+                raise ValueError('not a set of SNF clauses: %s expected in %s' % (t, path))
+            pos += 1
+
+    def literal():
+        nonlocal pos
+        sign = ''
+        if tokens[pos] == 'not':
+            sign = '-'
+            pos += 1
+        bracket = tokens[pos] == '('
+        if bracket:
+            pos += 1
+        name = tokens[pos]
+        pos += 1
+        if bracket:
+            take(')')
+        return sign + name
+
+    if tokens[:1] == ['order']:
+        pos = tokens.index('.') + 1
+    take('and', '(', '[')
+    while tokens[pos] != ']':
+        always = tokens[pos] == 'always'
+        if always:
+            take('always', '(')
+        take('or', '(', '[')
+        now, nxt, goal = [], [], None
+        while tokens[pos] != ']':
+            if tokens[pos] in ('next', 'sometime'):
+                operator = tokens[pos]
+                take(operator, '(')
+                if operator == 'next':
+                    nxt.append(literal())
+                else:
+                    goal = literal()
+                take(')')
+            else:
+                now.append(literal())
+            if tokens[pos] == ',':
+                take(',')
+        take(']', ')')
+        if always:
+            take(')')
+        if goal is not None:
+            eventualities.add((frozenset(now), goal))
+        else:
+            kind = 'initial' if not always else 'step' if nxt else 'universal'
+            clauses.add((kind, frozenset(now), frozenset(nxt)))
+        if tokens[pos] == ',':
+            take(',')
+    take(']', ')', '.')
+    return clauses, eventualities
 
 
 def neg(lit):
@@ -193,6 +269,8 @@ def main():
     ap.add_argument('certificate')
     ap.add_argument('--solver', default=os.environ.get('CADICAL') or shutil.which('cadical'))
     ap.add_argument('--layers', action='store_true', help='also check the translation into loops')
+    ap.add_argument('--input', metavar='FILE',
+                    help='also check that the premises are clauses of this problem (SNF)')
     a = ap.parse_args()
     if not a.solver:
         sys.exit('no SAT solver: give --solver or set CADICAL')
@@ -220,6 +298,14 @@ def main():
     names |= {x.lstrip('-') for d, l in cert['eventualities'] for x in d + (l,)}
     results.append(('counter symbols new',
                     not any(x.startswith(prefix + '_') for x in names)))
+
+    if a.input:
+        clauses, eventualities = read_snf(a.input)
+        foreign = [p for p in cert['premises']
+                   if (p[0], frozenset(p[1]), frozenset(p[2])) not in clauses]
+        # without waiting literals of its own, the goals are not the input's
+        results.append(('premises are in the input', own and not foreign and all(
+            (frozenset(d), l) in eventualities for d, l in cert['eventualities'])))
 
     enc = Encoding()
     everything = cert['premises'] + cert['counter']

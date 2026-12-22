@@ -14,8 +14,9 @@ first() { "$BIN" "$@" 2>/dev/null | head -n 1; }
 count() { local name=$1; shift; "$BIN" "$@" 2>/dev/null | sed -n "s/.*$name \([0-9][0-9]*\).*/\1/p" | head -n 1; }
 positive() { [[ "${1:-0}" -gt 0 ]] && echo yes || echo no; }
 status() { "$BIN" "$@" >/dev/null 2>&1; echo $?; }
-# the output without the run times
-plain() { "$BIN" --no-lasso "$@" 2>&1 | grep -vi 'elapsed' | sed 's/time [0-9.]*s//g'; }
+# the output without the run times, of a run whose counts are always the
+# same: one in which no other thread can answer first
+plain() { "$BIN" --no-lasso --counting=off "$@" 2>&1 | grep -vi 'elapsed' | sed 's/time [0-9.]*s//g'; }
 
 cadical=yes
 "$BIN" --lasso-only=1 tests/anatoli.in >/dev/null 2>&1 || cadical=no
@@ -33,7 +34,7 @@ check "pair without the filter" Unsatisfiable \
     "$(first --loop-conclusion=pair tests/loop_search5.in)"
 
 # the filter and the skipped search have an effect
-R="--no-lasso --profile --relevant-loops=candidates"
+R="--no-lasso --counting=off --profile --relevant-loops=candidates"
 check "candidates dropped" yes \
     "$(positive "$(count relevant-dropped $R tests/regression_waiting_name_2.in)")"
 check "search skipped" yes \
@@ -46,9 +47,9 @@ ALL="-s RR --relevant-loops=candidates"
 if [[ $cadical == yes ]]; then
     ALL="$ALL --induction-candidates=on --induction-aug=pending"
     check "pending-or-done concluded" yes \
-        "$(positive "$(count "pending-or-done concluded" --no-lasso --induction-candidates=off --induction-aug=pending tests/loop_search5.in)")"
+        "$(positive "$(count "pending-or-done concluded" --no-lasso --counting=off --induction-candidates=off --induction-aug=pending tests/loop_search5.in)")"
     check "literals concluded" yes \
-        "$(positive "$(count "literals concluded" --no-lasso --induction-candidates=off --induction-aug=pending tests/loop_search2.in)")"
+        "$(positive "$(count "literals concluded" --no-lasso --counting=off --induction-candidates=off --induction-aug=pending tests/loop_search2.in)")"
     check "--induction-aug without a value is all" \
         "$(plain --induction-aug=all tests/loop_search2.in)" \
         "$(plain --induction-aug tests/loop_search2.in)"
@@ -63,12 +64,40 @@ if [[ $cadical == yes ]]; then
         check "--counting=$when, satisfiable" Satisfiable \
             "$(first --no-lasso --counting=$when tests/anatoli.in)"
     done
-    # the certificate, checked by a program of its own
+    # in a thread: with the old search options, the prover itself does not
+    # finish on counting_thread.in (O2formula10 of the ATVA 2011 set)
+    THREAD="--no-lasso -s DFS --induction-candidates=off --induction-aug=off --relevant-loops=off --counting=thread"
+    check "--counting=thread answers" Unsatisfiable \
+        "$(first $THREAD --time-limit 60 tests/counting_thread.in)"
+    check "--counting without a value is the thread" yes \
+        "$("$BIN" ${THREAD%=thread} --time-limit 60 tests/counting_thread.in 2>/dev/null | grep -q '^Counting (thread).*rounds proved [1-9]' && echo yes || echo no)"
+    check "the thread is the default" yes \
+        "$("$BIN" ${THREAD%--counting=thread} --time-limit 60 tests/counting_thread.in 2>/dev/null | grep -q '^Counting (thread).*rounds proved [1-9]' && echo yes || echo no)"
+    check "--counting=off" no \
+        "$("$BIN" --no-lasso --counting=off tests/loop_search5.in 2>/dev/null | grep -q '^Counting' && echo yes || echo no)"
+    check "--counting=thread, time limit" 3 \
+        "$(status $THREAD --counting-max-rounds=1 --time-limit 1 tests/FO/5/ring5.in)"
+    check "--counting=thread is off with -r" 0 "$("$BIN" -r --counting=thread tests/loop_search5.in | grep -c '^Counting')"
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        # (and no warning: a thread that is told to stop is not a failed check)
+        check "one answer with the counting thread" Unsatisfiable "$("$BIN" -q --counting tests/loop_search5.in 2>&1)"
+        check "one answer with the counting thread" Unsatisfiable "$("$BIN" -q --counting tests/counting_thread.in 2>&1)"
+        check "one answer with the counting thread" Satisfiable "$("$BIN" -q --counting tests/anatoli.in 2>&1)"
+    done
+    # the certificate, checked by a program of its own, with the input. (On
+    # counting_invariant.in, --induction-candidates concludes a clause that
+    # counting needs: it must not become a premise)
     if command -v cadical >/dev/null; then
         cert=$(mktemp)
-        "$BIN" --no-lasso --counting --counting-certificate="$cert" tests/loop_search5.in >/dev/null 2>&1
-        python3 tools/check_counting.py --layers "$cert" >/dev/null 2>&1
-        check "certificate of --counting" 0 $?
+        for run in "--no-lasso --counting=early tests/loop_search5.in" "$THREAD tests/counting_thread.in" \
+                   "--no-lasso --counting=early tests/counting_invariant.in"; do
+            "$BIN" --counting-certificate="$cert" $run >/dev/null 2>&1
+            python3 tools/check_counting.py --layers --input "${run##* }" "$cert" >/dev/null 2>&1
+            check "certificate ($run)" 0 $?
+            python3 tools/check_counting.py --input tests/anatoli.in "$cert" >/dev/null 2>&1
+            check "certificate of another input ($run)" 1 $?
+            : > "$cert"
+        done
         rm -f "$cert"
     fi
     check "lasso finds a model" Satisfiable "$(first --lasso-only 10 tests/anatoli.in)"
@@ -84,6 +113,7 @@ if [[ $cadical == yes ]]; then
         check "one answer with the lasso" Satisfiable "$("$BIN" -q tests/anatoli.in)"
     done
 else
+    check "no counting without CaDiCaL" 0 "$("$BIN" tests/loop_search5.in | grep -c '^Counting')"
     check "counting refused without CaDiCaL" 1 "$(status --counting tests/loop_search5.in)"
     check "candidates refused without CaDiCaL" 1 "$(status --induction-candidates tests/loop_search5.in)"
     check "induction refused without CaDiCaL" 1 "$(status --induction-aug=pending tests/loop_search5.in)"
@@ -99,14 +129,14 @@ check "the defaults are not $OLD" no \
 for other in "--loop-conclusion=pair" "--loop-conclusion=dfk" "--loop-conclusion=both" \
              "-s BFS" "-s DFS" "--FSR" "-p"; do
     check "defaults with $other, unsatisfiable" Unsatisfiable \
-        "$(first --no-lasso $other tests/loop_search5.in)"
+        "$(first --no-lasso --counting=off $other tests/loop_search5.in)"
     check "defaults with $other, satisfiable" Satisfiable \
-        "$(first --no-lasso $other tests/anatoli.in)"
+        "$(first --no-lasso --counting=off $other tests/anatoli.in)"
 done
 
 # the answers of the snapshot with all search options (not the slow tests)
 while IFS=$'\t' read -r test want; do
-    check "$ALL $test" "$want" "$(first --no-lasso --time-limit 120 $ALL "$test")"
+    check "$ALL $test" "$want" "$(first --no-lasso --counting=off --time-limit 120 $ALL "$test")"
 done < <(python3 - <<'PY'
 import json
 for line in open('tests/snapshot.jsonl'):

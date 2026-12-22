@@ -18,15 +18,20 @@
 #ifdef TRP_HAVE_CADICAL
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <new>
 #include <set>
 #include <sstream>
 #include <string>
+#include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 #include <cadical.hpp>
+#include "getopt/options.h"
 #include "temporal_resolution/inductionrule.h"
 
 namespace TemporalProver
@@ -36,6 +41,7 @@ namespace TemporalProver
     {
         bool applied = false;
         bool own = false;               // before saturation, with its own waiting literals
+        bool thread = false;            // next to the prover (CountingThread)
         unsigned long eventualities = 0;
         unsigned long propositions = 0;
         // (R, result) for each bound tried: 0 proved, 1 reachable, -1 stopped
@@ -48,6 +54,7 @@ namespace TemporalProver
         bool rejected = false;          // the final check failed: nothing concluded
         bool checkStopped = false;      // no time for the final check
         bool certificateWritten = false;
+        bool concluded = false;
         double seconds = 0;
     };
 
@@ -107,15 +114,33 @@ namespace TemporalProver
         typedef typename Rule::Waiting Waiting;
 
         // true: the empty clause may be concluded (getInfo says why).
-        // budget: seconds for the search (the final check may take as long
-        // again); maxRounds: the largest bound R tried; certificateFile:
-        // where to write the certificate ("" for nowhere).
-        // own: before augmentation, with waiting literals of the rule's
-        // own, defined from the eventuality clauses (waiting is ignored)
+        // The arguments are those of prepare and run.
         bool
         apply(const ClauseSet& clauseSet, const std::vector<Waiting>& waiting,
                 double budget, unsigned long maxRounds,
-                const std::string& certificateFile, bool own = false);
+                const std::string& certificateFile, bool own = false)
+        {
+            prepare(clauseSet, waiting, own);
+            return run(budget, maxRounds, certificateFile);
+        }
+
+        // Copies what the rule needs. own: before augmentation, with
+        // waiting literals of the rule's own, defined from the eventuality
+        // clauses (waiting is ignored)
+        void
+        prepare(const ClauseSet& clauseSet, const std::vector<Waiting>& waiting,
+                bool own);
+
+        // Searches for the proof, on the copy only: nothing of the prover
+        // is read, so this may run in another thread (stop then says when
+        // to give up; without it, a signal does; and it only returns true
+        // after taking SignalHandling::answered()). budget: seconds for the
+        // search, noTimeLimit for no limit (the final check may take as long
+        // again); maxRounds: the largest bound R tried; certificateFile:
+        // where to write the certificate ("" for nowhere)
+        bool
+        run(double budget, unsigned long maxRounds,
+                const std::string& certificateFile, StopCondition* stop = nullptr);
 
         const std::string&
         getInfo() const { return myInfo; }
@@ -126,8 +151,9 @@ namespace TemporalProver
         void
         outputStatistics(std::ostream& os) const
         {
-            os << (myStats.own ? "Counting (before saturation): eventualities "
-                               : "Counting (after augmentation): eventualities ")
+            os << (myStats.thread ? "Counting (thread): eventualities "
+                    : myStats.own ? "Counting (before saturation): eventualities "
+                                  : "Counting (after augmentation): eventualities ")
                << myStats.eventualities
                << ", propositions " << myStats.propositions
                << ", Houdini invariants " << myStats.seeded
@@ -153,9 +179,25 @@ namespace TemporalProver
         typedef typename Rule::InputClause InputClause;
         typedef typename ClauseSet::Proposition Proposition;
 
+        // an eventuality clause D or sometime l, as literals
+        struct Eventuality
+        {
+            std::vector<PLit> present;
+            PLit goal;
+        };
+
         Rule myRule;
         CountingStatistics myStats;
         std::string myInfo;
+
+        // set by prepare: the goals (l_j, w_j), the eventuality clauses
+        // (own waiting literals only), and for the certificate the names of
+        // the propositions and a prefix for the counter symbols. The names
+        // are copied, since the prover may add symbols meanwhile
+        std::vector<std::pair<PLit, PLit>> myGoals;
+        std::vector<Eventuality> myEventualities;
+        std::vector<std::string> myNames;
+        std::string myPrefix;
 
         // runs f with the induction rule's clauses and propositions
         // replaced by clauses over the propositions 1..size
@@ -190,13 +232,6 @@ namespace TemporalProver
             int q() const { return base() + 1 + 2 * m; }
             int c(unsigned long i) const { return base() + 1 + 2 * m + static_cast<int>(i); }
             int size() const { return base() + 1 + 2 * m + static_cast<int>(R); }
-        };
-
-        // an eventuality clause D or sometime l, as literals
-        struct Eventuality
-        {
-            std::vector<PLit> present;
-            PLit goal;
         };
 
         static void
@@ -288,17 +323,15 @@ namespace TemporalProver
     }
 
     template<typename ClauseSet>
-    bool
-    CountingRule<ClauseSet>::apply(const ClauseSet& clauseSet,
-            const std::vector<Waiting>& waiting, double budget,
-            unsigned long maxRounds, const std::string& certificateFile, bool own)
+    void
+    CountingRule<ClauseSet>::prepare(const ClauseSet& clauseSet,
+            const std::vector<Waiting>& waiting, bool own)
     {
-        typename Rule::Clock clock;
         myStats.applied = true;
         myStats.own = own;
         myRule.read(clauseSet);
-        std::vector<std::pair<PLit, PLit>> goals;
-        std::vector<Eventuality> eventualities;
+        std::vector<std::pair<PLit, PLit>>& goals = myGoals;
+        std::vector<Eventuality>& eventualities = myEventualities;
         if (own)
         {
             // one goal for each eventuality literal, in the order met; its
@@ -330,19 +363,41 @@ namespace TemporalProver
                 goals[j].second = n + 1 + static_cast<int>(j);
         myStats.eventualities = goals.size();
         myStats.propositions = static_cast<unsigned long>(n);
+        for (const Proposition& p : myRule.myPropositions)
+            myNames.push_back(p.getName());
+        myPrefix = "cnt";
+        while (PropositionalProver::GenericSymbol::isKnown(myPrefix + "_q"))
+            myPrefix += "_";
+    }
+
+    template<typename ClauseSet>
+    bool
+    CountingRule<ClauseSet>::run(double budget, unsigned long maxRounds,
+            const std::string& certificateFile, StopCondition* stop)
+    {
+        typename Rule::Clock clock;
+        myStats.thread = stop != nullptr;
+        const bool own = myStats.own;
+        const std::vector<std::pair<PLit, PLit>>& goals = myGoals;
+        const std::vector<Eventuality>& eventualities = myEventualities;
+        const int n = static_cast<int>(myRule.myPropositions.size());
         if (goals.empty() || n == 0)
         {
-            myStats.seconds = clock.seconds();
+            myRule.release();
             return false;
         }
         const std::vector<InputClause> database = myRule.myClauses;
         typename Rule::Terminator terminator;
         terminator.clock = &clock;
         terminator.deadline = budget;
+        terminator.stop = stop;
+        myRule.myStop = stop;
+        // seconds for Houdini at each bound
+        const double houdiniBudget = budget >= noTimeLimit ? 30 : budget / 4;
         bool concluded = false;
         for (unsigned long R = 1; R <= std::max(1UL, maxRounds) && !concluded; R *= 2)
         {
-            if (clock.seconds() >= budget || SignalHandling::pendingSignal() != 0)
+            if (terminator.terminate())
                 break;
             Counter k;
             k.n = n;
@@ -364,7 +419,7 @@ namespace TemporalProver
                 literals += c.now.size() + c.next.size();
             if (literals <= 5000000)
             {
-                terminator.deadline = std::min(budget, clock.seconds() + budget / 4);
+                terminator.deadline = std::min(budget, clock.seconds() + houdiniBudget);
                 withClauses(clauses, k.size(), [&]() {
                     const std::vector<Cube> candidates =
                         myRule.pendingCandidates(std::vector<Waiting>(), k.size());
@@ -400,7 +455,10 @@ namespace TemporalProver
             // the premises. I may be empty when no state has a successor.
             std::set<long> premises;
             {
+                typename Rule::Terminator checkTerminator = terminator;
+                checkTerminator.deadline = std::max(2 * budget, clock.seconds() + budget);
                 CaDiCaL::Solver solver;
+                solver.connect_terminator(&checkTerminator);
                 const int N = k.size();
                 auto X = [](PLit p) { return p; };
                 auto Y = [N](PLit p) { return p > 0 ? p + N : p - N; };
@@ -431,7 +489,13 @@ namespace TemporalProver
                 for (const std::pair<int, long>& sel : selectors) solver.assume(sel.first);
                 solver.assume(X(k.c(R)));
                 ++myStats.solverCalls;
-                if (solver.solve() != 20)
+                const int excluded = solveWith(solver);
+                if (excluded == 0)
+                {
+                    myStats.checkStopped = true;
+                    break;
+                }
+                if (excluded != 20)
                 {
                     myStats.rejected = true;
                     std::cerr << "Warning: the counting rule's certificate does not "
@@ -463,7 +527,13 @@ namespace TemporalProver
                 myStats.checkStopped = true;
                 break;
             }
+            // Next to the prover, the first to finish answers. This comes
+            // before the certificate is written: the winner ends the
+            // program, and must not cut the file off
+            if (stop && SignalHandling::answered().test_and_set())
+                break;
             concluded = true;
+            myStats.concluded = true;
             myStats.rounds = R;
             myStats.invariant = invariant.size();
             myStats.premises = premises.size();
@@ -514,14 +584,12 @@ namespace TemporalProver
             std::cerr << "Cannot write the counting certificate to " << file << std::endl;
             return;
         }
-        std::string prefix = "cnt";
-        while (PropositionalProver::GenericSymbol::isKnown(prefix + "_q"))
-            prefix += "_";
+        const std::string& prefix = myPrefix;
         auto name = [&](PLit p) {
             const int a = std::abs(p);
             std::string s;
             if (a <= k.n)
-                s = myRule.myPropositions[a - 1].getName();
+                s = myNames[a - 1];
             else if (k.own && a <= k.base())
                 s = prefix + "_w" + std::to_string(a - k.n - 1);
             else if (a == k.q())
@@ -575,6 +643,94 @@ namespace TemporalProver
         os << "target " << name(k.c(k.R)) << "\n";
         myStats.certificateWritten = static_cast<bool>(os);
     }
+
+    // The counting rule next to the prover, in a thread of its own
+    // (--counting=thread). It works on a copy of the clause set made before
+    // the thread starts and shares nothing with the prover. On an input
+    // with a model the rule cannot succeed, so it must not hold the prover
+    // up; in a thread it needs no time limit either. It gives up after
+    // maxRounds rounds, or when the process uses more than maxMemory bytes
+    // (see MemoryGuard).
+    template<typename ClauseSet>
+    class CountingThread
+    {
+    public:
+        typedef CountingRule<ClauseSet> Rule;
+
+        explicit CountingThread(const ClauseSet& clauseSet, unsigned long maxMemory = 1ul << 30)
+        : myStop(maxMemory)
+        {
+            myRule.prepare(clauseSet, std::vector<typename Rule::Waiting>(), true);
+        }
+
+        ~CountingThread()
+        {
+            stop();
+        }
+
+        // refuted is called (in the thread) with the rule when it may
+        // conclude the empty clause and nobody else has answered; it has to
+        // report and end the program. The prover does not depend on this:
+        // without a thread or memory for it, nothing is concluded.
+        template<typename Refuted>
+        void
+        start(double budget, unsigned long maxRounds,
+                const std::string& certificateFile, Refuted refuted)
+        {
+            try
+            {
+                myThread = std::thread([this, budget, maxRounds, certificateFile, refuted]() {
+                        try
+                        {
+                            if (myRule.run(budget, maxRounds, certificateFile, &myStop))
+                                refuted(myRule);
+                        }
+                        catch (const std::bad_alloc&)
+                        {
+                            myNoMemory = true;
+                            // the prover already waits for this answer (it
+                            // was only the certificate that did not fit)
+                            if (myRule.getStatistics().concluded)
+                                refuted(myRule);
+                        }
+                        myFinished = true;
+                    });
+            }
+            catch (const std::system_error&)
+            {
+                myFinished = true;
+            }
+        }
+
+        void
+        stop()
+        {
+            myStop.request();
+            if (myThread.joinable())
+                myThread.join();
+        }
+
+        // may be called while the thread runs
+        void
+        outputStatistics(std::ostream& os) const
+        {
+            if (!myFinished)
+            {
+                os << "Counting (thread): still running" << std::endl;
+                return;
+            }
+            myRule.outputStatistics(os);
+            if (myNoMemory || myStop.isFull())
+                os << "Counting (thread): stopped at its memory limit" << std::endl;
+        }
+
+    private:
+        Rule myRule;
+        StopCondition myStop;
+        std::thread myThread;
+        std::atomic<bool> myNoMemory{false};
+        std::atomic<bool> myFinished{false};
+    };
 } // namespace TemporalProver
 
 #endif // TRP_HAVE_CADICAL
