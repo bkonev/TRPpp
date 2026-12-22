@@ -35,6 +35,7 @@
 #include "temporal_resolution/classicalrule.h"
 #include "loop_search/framesearch.h"
 #include "temporal_resolution/inductionrule.h"
+#include "temporal_resolution/countingrule.h"
 //#include "temporal_resolution/DFKrule.h"
 #include "temporalstat.h"
 #include "profile.h"
@@ -100,6 +101,14 @@ namespace TemporalProver
             {
                 myInductionAug->outputStatistics(os);
             }
+            if (myCountingEarly)
+            {
+                myCountingEarly->outputStatistics(os);
+            }
+            if (myCounting)
+            {
+                myCounting->outputStatistics(os);
+            }
 #endif
         }
 
@@ -143,6 +152,10 @@ namespace TemporalProver
         std::unique_ptr<InductionRule<ClauseSet>> myInductionCandidates;
         // --induction-aug: the application after augmentation
         std::unique_ptr<InductionRule<ClauseSet>> myInductionAug;
+        // --counting: the counting rule before the first saturation and
+        // after augmentation, kept for their statistics
+        std::unique_ptr<CountingRule<ClauseSet>> myCountingEarly;
+        std::unique_ptr<CountingRule<ClauseSet>> myCounting;
 #endif
         // eventuality literals (proposition, sign) whose frame search ran
         // out of budget: breadth-first search for them from then on
@@ -219,6 +232,25 @@ namespace TemporalProver
             for (const typename ClauseSet::UClause& c : invariants)
                 myClauseSet.push_back(c);
         }
+        if (options.isCountingEarly())
+        {
+            // The counting rule before the first saturation, which may not
+            // end on large inputs: it defines waiting literals of its own
+            // from the eventuality clauses (see countingrule.h) and leaves
+            // the clause set alone unless it concludes the empty clause.
+            myCountingEarly.reset(new CountingRule<ClauseSet>());
+            if (myCountingEarly->apply(myClauseSet,
+                        std::vector<typename CountingRule<ClauseSet>::Waiting>(),
+                        options.getCountingBudget(), options.getCountingMaxRounds(),
+                        options.getCountingCertificate(), true))
+            {
+                myClauseSet.push_back(ClauseSet::make_uclause(
+                            typename ClauseSet::LiteralList(), myCountingEarly->getInfo()));
+                std::pair<bool, bool> early = myClauseSet.saturate(options);
+                if (early.first)
+                    return true;
+            }
+        }
 #endif
         Profiling::startPhase(Profiling::initialSaturation);
         std::pair<bool, bool> result = myClauseSet.saturate(options); // saturate 
@@ -238,7 +270,7 @@ namespace TemporalProver
         // --induction-aug: the eventuality literals, taken before the
         // preprocessing, which may replace the eventuality clauses (dfk)
         std::vector<typename ClauseSet::Literal> eventualityLiterals;
-        if (options.isInductionAug())
+        if (options.isInductionAug() || options.isCountingLate())
         {
             for (typename ClauseSet::const_e_iterator i = myClauseSet.eventuality_begin();
                     i != myClauseSet.eventuality_end(); ++i)
@@ -325,6 +357,29 @@ namespace TemporalProver
                     result = myClauseSet.saturate(options);
                 }
                 Profiling::endPhase();
+                if (result.first)
+                    return true;
+            }
+        }
+        if (options.isCountingLate())
+        {
+            // The counting rule (countingrule.h): if no path from an
+            // initial state completes R rounds of the eventualities, the
+            // clause set has no model. The rule concludes the empty clause,
+            // whose information names the premises; the certificate can be
+            // written for an independent check (--counting-certificate).
+            std::vector<typename CountingRule<ClauseSet>::Waiting> waiting;
+            for (const typename ClauseSet::Literal& l : eventualityLiterals)
+            {
+                waiting.push_back(std::make_pair(l, TemporalRule::waitingLiteral(l)));
+            }
+            myCounting.reset(new CountingRule<ClauseSet>());
+            if (myCounting->apply(myClauseSet, waiting, options.getCountingBudget(),
+                        options.getCountingMaxRounds(), options.getCountingCertificate()))
+            {
+                myClauseSet.push_back(ClauseSet::make_uclause(
+                            typename ClauseSet::LiteralList(), myCounting->getInfo()));
+                result = myClauseSet.saturate(options);
                 if (result.first)
                     return true;
             }

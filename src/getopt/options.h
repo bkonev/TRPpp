@@ -166,6 +166,23 @@ public:
     bool
     isInductionCandidates() const { return myInductionCandidates; }
 
+    // apply the counting rule (--counting) before the first saturation
+    // and/or after augmentation, each time within this many seconds, for
+    // up to this many rounds; write its certificate to this file ("" for
+    // none)
+    bool
+    isCounting() const { return myCountingEarly || myCountingLate; }
+    bool
+    isCountingEarly() const { return myCountingEarly; }
+    bool
+    isCountingLate() const { return myCountingLate; }
+    int
+    getCountingBudget() const { return myCountingBudget; }
+    unsigned long
+    getCountingMaxRounds() const { return myCountingMaxRounds; }
+    const std::string&
+    getCountingCertificate() const { return myCountingCertificate; }
+
     // look for a lasso model with a SAT solver in a second thread (on by
     // default in a build with CaDiCaL; off with --no-lasso, and with
     // --show-result, which asks for the prover's clauses)
@@ -261,6 +278,21 @@ private:
 
     bool
     myInductionCandidates;
+
+    bool
+    myCountingEarly = false;
+
+    bool
+    myCountingLate = false;
+
+    int
+    myCountingBudget = 10;
+
+    unsigned long
+    myCountingMaxRounds = 8;
+
+    std::string
+    myCountingCertificate;
 
     int
     myLassoOnly;

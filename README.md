@@ -40,6 +40,12 @@ off. To search as TRP++ did before these options:
 trp++ --no-lasso --select-by=DFS --induction-candidates=off --induction-aug=off --relevant-loops=off clauses.trp
 ```
 
+`--counting` (SAT-based, off by default) tries to refute the input by showing
+that the eventualities can only be fulfilled a bounded number of times
+(k-liveness). It solves some hard unsatisfiable formulas that the default search
+does not, but costs time on the others. With `--counting-certificate=FILE` it
+writes a certificate, which `tools/check_counting.py` checks independently.
+
 `trp++ --help` lists all options.
 
 ## Build Prerequisites

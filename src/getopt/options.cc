@@ -192,6 +192,36 @@ TRPPPOptions::TRPPPOptions(int argc, char** argv)
         reportFailure("Illegal value for the \"induction-candidates\" option: " + inductionCandidates + "\n");
     }
     myInductionCandidates = (inductionCandidates == "on");
+    if(args_info.counting_given)
+    {
+        const std::string when = args_info.counting_arg ? args_info.counting_arg : "both";
+        if(when != "early" && when != "late" && when != "both")
+        {
+            reportFailure("Illegal value for the \"counting\" option: " + when + "\n");
+        }
+        myCountingEarly = (when == "early" || when == "both");
+        myCountingLate = (when == "late" || when == "both");
+    }
+    myCountingBudget = args_info.counting_budget_arg;
+    if(myCountingBudget < 0)
+    {
+        reportFailure("--counting-budget must not be negative\n");
+    }
+    if(args_info.counting_max_rounds_arg < 1)
+    {
+        reportFailure("--counting-max-rounds must be at least 1\n");
+    }
+    myCountingMaxRounds = static_cast<unsigned long>(args_info.counting_max_rounds_arg);
+    if(args_info.counting_certificate_given)
+    {
+        myCountingCertificate = args_info.counting_certificate_arg;
+    }
+#ifndef TRP_HAVE_CADICAL
+    if(myCountingEarly || myCountingLate)
+    {
+        reportFailure("--counting needs a TRP++ built with CaDiCaL\n");
+    }
+#endif
 #ifndef TRP_HAVE_CADICAL
     if(myInduction || myInductionAugPending || myInductionAugUnits || myInductionCandidates)
     {

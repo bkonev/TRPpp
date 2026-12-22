@@ -173,6 +173,9 @@ namespace TemporalProver
         }
 
     private:
+        // the counting rule (countingrule.h) uses the engine and the check
+        template<typename> friend class CountingRule;
+
         typedef int PLit;               // +(k+1) or -(k+1) for proposition k
         typedef std::vector<PLit> Cube; // sorted literals
 

@@ -23,7 +23,7 @@ cadical=yes
 # refused: a short message on stderr, no answer on stdout, status 1
 for bad in "--relevant-loops=candidates --loop-conclusion=pair" \
            "--loop-search=frames --loop-conclusion=dfk" \
-           "--induction-aug=nonsense" "--induction-candidates=nonsense" "--relevant-loops=nonsense" "extra-file"; do
+           "--induction-aug=nonsense" "--induction-candidates=nonsense" "--counting=nonsense" "--relevant-loops=nonsense" "extra-file"; do
     check "refusal status ($bad)" 1 "$(status $bad tests/loop_search5.in)"
     check "refusal prints no answer ($bad)" "" "$(first $bad tests/loop_search5.in)"
 done
@@ -57,6 +57,20 @@ if [[ $cadical == yes ]]; then
         "$(plain --induction-candidates tests/loop_search2.in)"
     check "--induction-candidates=off has an effect" no \
         "$([[ "$(plain tests/loop_search2.in)" == "$(plain --induction-candidates=off tests/loop_search2.in)" ]] && echo yes || echo no)"
+    for when in early late both; do
+        check "--counting=$when proves" yes \
+            "$(positive "$(count "rounds proved" --no-lasso --counting=$when tests/loop_search5.in)")"
+        check "--counting=$when, satisfiable" Satisfiable \
+            "$(first --no-lasso --counting=$when tests/anatoli.in)"
+    done
+    # the certificate, checked by a program of its own
+    if command -v cadical >/dev/null; then
+        cert=$(mktemp)
+        "$BIN" --no-lasso --counting --counting-certificate="$cert" tests/loop_search5.in >/dev/null 2>&1
+        python3 tools/check_counting.py --layers "$cert" >/dev/null 2>&1
+        check "certificate of --counting" 0 $?
+        rm -f "$cert"
+    fi
     check "lasso finds a model" Satisfiable "$(first --lasso-only 10 tests/anatoli.in)"
     check "lasso without a model" Unknown "$(first --lasso-only 10 tests/loop_search5.in)"
     check "lasso-only keeps the time limit" 3 \
@@ -70,6 +84,7 @@ if [[ $cadical == yes ]]; then
         check "one answer with the lasso" Satisfiable "$("$BIN" -q tests/anatoli.in)"
     done
 else
+    check "counting refused without CaDiCaL" 1 "$(status --counting tests/loop_search5.in)"
     check "candidates refused without CaDiCaL" 1 "$(status --induction-candidates tests/loop_search5.in)"
     check "induction refused without CaDiCaL" 1 "$(status --induction-aug=pending tests/loop_search5.in)"
 fi
