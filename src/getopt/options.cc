@@ -109,7 +109,9 @@ TRPPPOptions::TRPPPOptions(int argc, char** argv)
     }
     else
     {
-        myDFS = true; // default value
+        // the default: RR
+        myDFS = true;
+        myRoundRobin = true;
     }
 
     myUsePretest = args_info.pretest_flag;
@@ -160,11 +162,18 @@ TRPPPOptions::TRPPPOptions(int argc, char** argv)
     {
         reportFailure("--induction-budget must not be negative\n");
     }
-    // The default must be a value that every build can run
+    // The defaults must be values that every build can run
+#ifdef TRP_HAVE_CADICAL
+    std::string inductionAug("pending");
+    std::string inductionCandidates("on");
+#else
     std::string inductionAug("off");
+    std::string inductionCandidates("off");
+#endif
     if(args_info.induction_aug_given)
     {
-        inductionAug = args_info.induction_aug_arg;
+        // without a value: all
+        inductionAug = args_info.induction_aug_arg ? args_info.induction_aug_arg : "all";
     }
     if(inductionAug != "off" && inductionAug != "all"
             && inductionAug != "pending" && inductionAug != "units")
@@ -173,7 +182,16 @@ TRPPPOptions::TRPPPOptions(int argc, char** argv)
     }
     myInductionAugPending = (inductionAug == "all" || inductionAug == "pending");
     myInductionAugUnits = (inductionAug == "all" || inductionAug == "units");
-    myInductionCandidates = args_info.induction_candidates_flag;
+    if(args_info.induction_candidates_given)
+    {
+        // without a value: on
+        inductionCandidates = args_info.induction_candidates_arg ? args_info.induction_candidates_arg : "on";
+    }
+    if(inductionCandidates != "on" && inductionCandidates != "off")
+    {
+        reportFailure("Illegal value for the \"induction-candidates\" option: " + inductionCandidates + "\n");
+    }
+    myInductionCandidates = (inductionCandidates == "on");
 #ifndef TRP_HAVE_CADICAL
     if(myInduction || myInductionAugPending || myInductionAugUnits || myInductionCandidates)
     {
@@ -227,7 +245,7 @@ TRPPPOptions::TRPPPOptions(int argc, char** argv)
         }
     }
 
-    std::string relevantLoops("off");
+    std::string relevantLoops("candidates");
     if(args_info.relevant_loops_given)
     {
         relevantLoops = args_info.relevant_loops_arg;

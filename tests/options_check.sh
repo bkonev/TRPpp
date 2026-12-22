@@ -14,6 +14,8 @@ first() { "$BIN" "$@" 2>/dev/null | head -n 1; }
 count() { local name=$1; shift; "$BIN" "$@" 2>/dev/null | sed -n "s/.*$name \([0-9][0-9]*\).*/\1/p" | head -n 1; }
 positive() { [[ "${1:-0}" -gt 0 ]] && echo yes || echo no; }
 status() { "$BIN" "$@" >/dev/null 2>&1; echo $?; }
+# the output without the run times
+plain() { "$BIN" --no-lasso "$@" 2>&1 | grep -vi 'elapsed' | sed 's/time [0-9.]*s//g'; }
 
 cadical=yes
 "$BIN" --lasso-only=1 tests/anatoli.in >/dev/null 2>&1 || cadical=no
@@ -21,12 +23,12 @@ cadical=yes
 # refused: a short message on stderr, no answer on stdout, status 1
 for bad in "--relevant-loops=candidates --loop-conclusion=pair" \
            "--loop-search=frames --loop-conclusion=dfk" \
-           "--induction-aug=nonsense" "--relevant-loops=nonsense" "extra-file"; do
+           "--induction-aug=nonsense" "--induction-candidates=nonsense" "--relevant-loops=nonsense" "extra-file"; do
     check "refusal status ($bad)" 1 "$(status $bad tests/loop_search5.in)"
     check "refusal prints no answer ($bad)" "" "$(first $bad tests/loop_search5.in)"
 done
 check "explicit off" Unsatisfiable \
-    "$(first --induction-aug=off --relevant-loops=off tests/loop_search5.in)"
+    "$(first --induction-candidates=off --induction-aug=off --relevant-loops=off tests/loop_search5.in)"
 check "pair without the filter" Unsatisfiable \
     "$(first --loop-conclusion=pair tests/loop_search5.in)"
 
@@ -42,11 +44,19 @@ check "time limit status" 3 "$(status --no-lasso --time-limit 1 tests/FO/5/ring5
 
 ALL="-s RR --relevant-loops=candidates"
 if [[ $cadical == yes ]]; then
-    ALL="$ALL --induction-aug=pending"
+    ALL="$ALL --induction-candidates=on --induction-aug=pending"
     check "pending-or-done concluded" yes \
-        "$(positive "$(count "pending-or-done concluded" --no-lasso --induction-aug=pending tests/loop_search5.in)")"
+        "$(positive "$(count "pending-or-done concluded" --no-lasso --induction-candidates=off --induction-aug=pending tests/loop_search5.in)")"
     check "literals concluded" yes \
-        "$(positive "$(count "literals concluded" --no-lasso --induction-aug=pending tests/loop_search2.in)")"
+        "$(positive "$(count "literals concluded" --no-lasso --induction-candidates=off --induction-aug=pending tests/loop_search2.in)")"
+    check "--induction-aug without a value is all" \
+        "$(plain --induction-aug=all tests/loop_search2.in)" \
+        "$(plain --induction-aug tests/loop_search2.in)"
+    check "--induction-candidates without a value is on" \
+        "$(plain --induction-candidates=on tests/loop_search2.in)" \
+        "$(plain --induction-candidates tests/loop_search2.in)"
+    check "--induction-candidates=off has an effect" no \
+        "$([[ "$(plain tests/loop_search2.in)" == "$(plain --induction-candidates=off tests/loop_search2.in)" ]] && echo yes || echo no)"
     check "lasso finds a model" Satisfiable "$(first --lasso-only 10 tests/anatoli.in)"
     check "lasso without a model" Unknown "$(first --lasso-only 10 tests/loop_search5.in)"
     check "lasso-only keeps the time limit" 3 \
@@ -60,8 +70,24 @@ if [[ $cadical == yes ]]; then
         check "one answer with the lasso" Satisfiable "$("$BIN" -q tests/anatoli.in)"
     done
 else
+    check "candidates refused without CaDiCaL" 1 "$(status --induction-candidates tests/loop_search5.in)"
     check "induction refused without CaDiCaL" 1 "$(status --induction-aug=pending tests/loop_search5.in)"
 fi
+
+# the defaults are these options: the same run, with the same counts
+for test in tests/regression_waiting_name_2.in tests/loop_search2.in tests/very_tough.in; do
+    check "the defaults are $ALL ($test)" "$(plain $ALL $test)" "$(plain $test)"
+done
+OLD="-s DFS --induction-candidates=off --induction-aug=off --relevant-loops=off"
+check "the defaults are not $OLD" no \
+    "$([[ "$(plain $OLD tests/very_tough.in)" == "$(plain tests/very_tough.in)" ]] && echo yes || echo no)"
+for other in "--loop-conclusion=pair" "--loop-conclusion=dfk" "--loop-conclusion=both" \
+             "-s BFS" "-s DFS" "--FSR" "-p"; do
+    check "defaults with $other, unsatisfiable" Unsatisfiable \
+        "$(first --no-lasso $other tests/loop_search5.in)"
+    check "defaults with $other, satisfiable" Satisfiable \
+        "$(first --no-lasso $other tests/anatoli.in)"
+done
 
 # the answers of the snapshot with all search options (not the slow tests)
 while IFS=$'\t' read -r test want; do

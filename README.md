@@ -21,6 +21,27 @@ By default it makes a smaller SNF than the clausifier; with `--ltl-legacy`
 (`ltl2snf --legacy`) it produces, for every formula the clausifier accepts,
 the same SNF, so the clausifier is kept as the reference.
 
+## Search options
+
+The defaults are the options that solved most formulas in our benchmarks:
+
+| Option | Default | Effect |
+|---|---|---|
+| `--select-by` | `RR` | each round of loop searches starts after the eventuality that gave something new |
+| `--relevant-loops` | `candidates` | drops loop candidates that cannot give a new clause |
+| `--induction-candidates` | `on` (SAT-based) | adds invariants of the initial states before the first saturation |
+| `--induction-aug` | `pending` (SAT-based) | adds invariants before the first loop search |
+| lasso search | on (SAT-based) | looks for a model with a SAT solver in a second thread; `--no-lasso` turns it off |
+
+The SAT-based ones need a build with [CaDiCaL](#cadical); without it they are
+off. To search as TRP++ did before these options:
+
+```sh
+trp++ --no-lasso --select-by=DFS --induction-candidates=off --induction-aug=off --relevant-loops=off clauses.trp
+```
+
+`trp++ --help` lists all options.
+
 ## Build Prerequisites
 
 Required tools:
@@ -33,10 +54,36 @@ Required tools:
   config packages first and fall back to the built-in FindBoost module.
 - C/C++ compiler (AppleClang, GCC, or Clang) supporting `-std=c++23` (GCC 11+)
 
+Recommended:
+- [CaDiCaL](https://github.com/arminbiere/cadical) 3, a SAT solver. With it
+  TRP++ uses the SAT-based search described above; without it, it solves far
+  fewer hard formulas. See [CaDiCaL](#cadical).
+
 On Rocky Linux / RHEL 9 (`gengetopt` is in EPEL):
 ```sh
 sudo dnf install gcc-c++ cmake make bison flex gengetopt boost-devel
 ```
+
+### CaDiCaL
+
+On macOS:
+```sh
+brew install cadical
+```
+
+The packages of Linux distributions are often too old (EPEL 9 has 2.1.3), so
+there build it from source:
+```sh
+git clone https://github.com/arminbiere/cadical ~/cadical
+cd ~/cadical && ./configure && make
+```
+and tell the build of TRP++ where it is:
+```sh
+make CMAKE_FLAGS="-DCADICAL_INCLUDE_DIR=$HOME/cadical/src -DCADICAL_LIBRARY=$HOME/cadical/build/libcadical.a"
+```
+
+CMake finds an installed CaDiCaL by itself and warns when there is none. To
+build without it, use `make CMAKE_FLAGS=-DTRP_WITH_CADICAL=OFF`.
 
 ## Build
 

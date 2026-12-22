@@ -161,7 +161,8 @@ public:
     isInductionAugUnits() const { return myInductionAugUnits; }
 
     // apply the induction rule before the first saturation with candidate
-    // literals only (--induction-candidates)
+    // literals only (--induction-candidates; on by default in a build with
+    // CaDiCaL)
     bool
     isInductionCandidates() const { return myInductionCandidates; }
 
