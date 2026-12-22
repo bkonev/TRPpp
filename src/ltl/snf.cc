@@ -112,11 +112,19 @@ namespace Ltl
     SnfTranslator::wrap(const Node* f)
     {
         if (f->temporalFree)
-            return {f, {}, {}, {}};
+        {
+            RList definitions;
+            const Node* i = renamesLarge() ? renameLarge(f, definitions) : f;
+            return {i, std::move(definitions), {}, {}};
+        }
         if (f->kind == Kind::And)
             return wrapAnd(f->a, f->b);
         if (f->kind == Kind::Always && f->a->temporalFree)
-            return {myStore.top(), {f->a}, {}, {}};
+        {
+            RList definitions;
+            const Node* u = renamesLarge() ? renameLarge(f->a, definitions) : f->a;
+            return {myStore.top(), cons(u, std::move(definitions)), {}, {}};
+        }
         // a step clause in the input
         if (f->kind == Kind::Always && f->a->kind == Kind::Or
                 && f->a->a->isTemporalLiteral() && f->a->b->isTemporalLiteral())
@@ -402,6 +410,95 @@ namespace Ltl
         default:
             return f->disjunctive;
         }
+    }
+
+    // The number of clauses of cnf(f), for f in NNF and without temporal
+    // operators, repetitions included (a double, as it can be huge)
+    double
+    SnfTranslator::clauseCount(const Node* f)
+    {
+        if (f->kind != Kind::And && f->kind != Kind::Or)
+            return 1;
+        if (f->disjunctive)
+            return 1;
+        const std::unordered_map<const Node*, double>::const_iterator i = myClauseCount.find(f);
+        if (i != myClauseCount.end())
+            return i->second;
+        const double a = clauseCount(f->a), b = clauseCount(f->b);
+        // (capped: the build uses -ffast-math, so no infinity)
+        const double count = std::min(1e100, f->kind == Kind::And ? a + b : a * b);
+        myClauseCount.emplace(f, count);
+        return count;
+    }
+
+    // A formula without temporal operators is not renamed by the OCaml
+    // code: it is multiplied out, and a disjunction of n conjunctions of two
+    // literals gives 2^n clauses. Here the conjunctions in a disjunction
+    // that would give more than maxClauses clauses get names, whose
+    // definitions, always (not p or c), are added to definitions. As for
+    // sharing (above), f is in NNF, so this is sound. A single conjunction
+    // of clauses stays: with literals only besides, multiplying it out gives
+    // no more clauses than renaming it. Everything else is left as it is.
+    const Node*
+    SnfTranslator::renameLarge(const Node* f, RList& definitions)
+    {
+        if (clauseCount(f) <= maxClauses)
+            return f;
+        const std::unordered_map<const Node*, const Node*>::const_iterator known = myRenamedLarge.find(f);
+        if (known != myRenamedLarge.end())
+            return known->second;
+        Store& st = myStore;
+        const Node* result = nullptr;
+        if (f->kind == Kind::And)
+        {
+            const Node* a = renameLarge(f->a, definitions);
+            const Node* b = renameLarge(f->b, definitions);
+            result = st.mkAnd(a, b);
+        }
+        else
+        {
+            // the disjuncts, left to right
+            std::vector<const Node*> disjuncts, stack(1, f);
+            size_t conjunctions = 0;
+            while (!stack.empty())
+            {
+                const Node* x = stack.back();
+                stack.pop_back();
+                if (x->kind == Kind::Or) { stack.push_back(x->b); stack.push_back(x->a); continue; }
+                disjuncts.push_back(x);
+                conjunctions += x->kind == Kind::And;
+            }
+            for (const Node*& x : disjuncts)
+            {
+                if (x->kind != Kind::And) continue;
+                if (conjunctions == 1)
+                {
+                    std::vector<const Node*> parts(1, x);
+                    bool clauses = true;
+                    while (clauses && !parts.empty())
+                    {
+                        const Node* y = parts.back();
+                        parts.pop_back();
+                        if (y->kind == Kind::And) { parts.push_back(y->b); parts.push_back(y->a); }
+                        else clauses = y->disjunctive;
+                    }
+                    if (clauses) continue;
+                }
+                const Node* p = sharedName(x);
+                if (!p)
+                {
+                    p = newLiteral();
+                    share(x, p);
+                    definitions.push_back(rename(p, renameLarge(x, definitions)));
+                }
+                x = p;
+            }
+            result = disjuncts.back();
+            for (size_t i = disjuncts.size() - 1; i-- > 0; )
+                result = st.mkOr(disjuncts[i], result);
+        }
+        myRenamedLarge.emplace(f, result);
+        return result;
     }
 
     // ------------------------------------------------------------------

@@ -72,13 +72,16 @@ namespace Ltl
         Store& myStore;
         Normaliser& myNormaliser;
         bool myFast;
-        std::unordered_map<const Node*, const Node*> myNegation;   // fast mode
+        // the negations in NNF met so far: built (fast mode) or found by
+        // isNegationOf
+        std::unordered_map<const Node*, const Node*> myNegation;
 
         const Node* rewrite(const Node* n);
         const Node* chainStep(const Node* n);
         const Node* negation(const Node* n);
         // p is the negation of q (without building the negation of q)
         bool isNegationOf(const Node* p, const Node* q);
+        bool isNegationOfArguments(const Node* p, const Node* q);
         // OCaml's polymorphic compare on formulas
         int compare(const Node* a, const Node* b) const;
         // myLess: literals by proposition only, everything else by compare

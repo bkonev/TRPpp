@@ -43,6 +43,34 @@ check "search skipped" yes \
 check "time limit" "Time limit reached" "$(first --no-lasso --time-limit 1 tests/FO/5/ring5.in)"
 check "time limit status" 3 "$(status --no-lasso --time-limit 1 tests/FO/5/ring5.in)"
 
+# input from a pipe, which can be read only once
+check "SNF from a pipe" Satisfiable "$(cat tests/anatoli.in | first --no-lasso -q /dev/stdin)"
+check "LTL from a pipe" Unsatisfiable "$(echo 'always p & sometime ~p' | first -q /dev/stdin)"
+# the time limit covers reading and translating the input: the first command
+# keeps the pipe open and writes nothing
+check "time limit while reading" "Time limit reached 3" \
+    "$(sleep 3 | { "$BIN" -q --time-limit 1 /dev/stdin 2>/dev/null; echo $?; } | tr '\n' ' ' | sed 's/ $//')"
+
+# ltl2snf, built next to trp++
+SNF="$(dirname "$BIN")/ltl2snf"
+if [[ -x "$SNF" ]]; then
+    dir=$(mktemp -d)
+    echo 'order & always ~order' > "$dir/keyword.ltl"
+    echo 'p &' > "$dir/wrong.ltl"
+    echo kept > "$dir/out"
+    check "ltl2snf refuses a wrong formula" 1 \
+        "$("$SNF" -r -s -i "$dir/wrong.ltl" -o "$dir/out" 2>/dev/null; echo $?)"
+    check "ltl2snf keeps the output file then" kept "$(cat "$dir/out")"
+    "$SNF" -r -s -i "$dir/wrong.ltl" -o "$dir/wrong.ltl" 2>/dev/null
+    check "ltl2snf keeps the input file then" "p &" "$(cat "$dir/wrong.ltl")"
+    "$SNF" -r -s -i "$dir/keyword.ltl" -o "$dir/out"
+    check "ltl2snf renames SNF keywords" Unsatisfiable "$(first -q --snf "$dir/out")"
+    check "ltl2snf --legacy does not" "or([order])," \
+        "$("$SNF" -r -s --legacy -i "$dir/keyword.ltl" | sed -n 2p)"
+    rm -f "$dir/keyword.ltl" "$dir/wrong.ltl" "$dir/out"
+    rmdir "$dir"
+fi
+
 ALL="-s RR --relevant-loops=candidates"
 if [[ $cadical == yes ]]; then
     ALL="$ALL --induction-candidates=on --induction-aug=pending"

@@ -141,6 +141,31 @@ namespace Ltl
     // Negation tests
     // ------------------------------------------------------------------
 
+    namespace
+    {
+        // the kind of the negation in NNF of a formula of this kind
+        Kind
+        dual(Kind k)
+        {
+            switch (k)
+            {
+            case Kind::And:       return Kind::Or;
+            case Kind::Or:        return Kind::And;
+            case Kind::Implies:   return Kind::And;
+            case Kind::Always:    return Kind::Sometime;
+            case Kind::Sometime:  return Kind::Always;
+            case Kind::AlwaysP:   return Kind::SometimeP;
+            case Kind::SometimeP: return Kind::AlwaysP;
+            case Kind::Until:     return Kind::Unless;
+            case Kind::Unless:    return Kind::Until;
+            default:              return k;   // Next
+            }
+        }
+    } // namespace
+
+    // p and q share subformulas, so walking down both of them as trees can
+    // take exponential time: a pair found to match is remembered. (A pair
+    // that does not match ends the whole test at once.)
     bool
     Simplifier::isNegationOf(const Node* p, const Node* q)
     {
@@ -150,29 +175,39 @@ namespace Ltl
         case Kind::False: return p == myStore.top();
         case Kind::Lit:
             return p->kind == Kind::Lit && p->atom == q->atom && p->positive != q->positive;
-        case Kind::And:
-            return p->kind == Kind::Or && isNegationOf(p->a, q->a) && isNegationOf(p->b, q->b);
-        case Kind::Or:
-            return p->kind == Kind::And && isNegationOf(p->a, q->a) && isNegationOf(p->b, q->b);
-        case Kind::Implies:
-            return p->kind == Kind::And && p->a == myNormaliser.nnf(q->a) && isNegationOf(p->b, q->b);
         case Kind::Not:
             return p == myNormaliser.nnf(q->a);
-        case Kind::Always:    return p->kind == Kind::Sometime && isNegationOf(p->a, q->a);
-        case Kind::Sometime:  return p->kind == Kind::Always && isNegationOf(p->a, q->a);
-        case Kind::AlwaysP:   return p->kind == Kind::SometimeP && isNegationOf(p->a, q->a);
-        case Kind::SometimeP: return p->kind == Kind::AlwaysP && isNegationOf(p->a, q->a);
-        case Kind::Next:      return p->kind == Kind::Next && isNegationOf(p->a, q->a);
-        case Kind::Until:     // p = (not g) unless (not f and not g)
-            return p->kind == Kind::Unless && p->b->kind == Kind::And
-                && isNegationOf(p->a, q->b) && isNegationOf(p->b->a, q->a)
-                && isNegationOf(p->b->b, q->b);
-        case Kind::Unless:    // p = (not g) until (not f and not g)
-            return p->kind == Kind::Until && p->b->kind == Kind::And
-                && isNegationOf(p->a, q->b) && isNegationOf(p->b->a, q->a)
-                && isNegationOf(p->b->b, q->b);
+        default:
+            break;
         }
-        return false;
+        if (p->kind != dual(q->kind))
+            return false;
+        const std::unordered_map<const Node*, const Node*>::const_iterator i = myNegation.find(q);
+        if (i != myNegation.end())
+            return p == i->second;   // nodes are unique, and so is the negation
+        if (!isNegationOfArguments(p, q))
+            return false;
+        myNegation.emplace(q, p);
+        return true;
+    }
+
+    // the same for a connective q with p of the dual kind
+    bool
+    Simplifier::isNegationOfArguments(const Node* p, const Node* q)
+    {
+        switch (q->kind)
+        {
+        case Kind::And: case Kind::Or:
+            return isNegationOf(p->a, q->a) && isNegationOf(p->b, q->b);
+        case Kind::Implies:
+            return p->a == myNormaliser.nnf(q->a) && isNegationOf(p->b, q->b);
+        case Kind::Until:     // p = (not g) unless (not f and not g)
+        case Kind::Unless:    // p = (not g) until (not f and not g)
+            return p->b->kind == Kind::And && isNegationOf(p->a, q->b)
+                && isNegationOf(p->b->a, q->a) && isNegationOf(p->b->b, q->b);
+        default:              // the unary operators
+            return isNegationOf(p->a, q->a);
+        }
     }
 
     // the negation in NNF, built (fast mode)

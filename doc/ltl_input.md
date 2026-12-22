@@ -33,7 +33,10 @@ formula is translated:
   `p -> sometime g`) instead of two propositions and five clauses.
 - **cnf**: a disjunction is multiplied out instead of renaming a disjunct
   when one side is a single clause anyway, so the renaming would not make
-  the SNF smaller.
+  the SNF smaller. And in a formula without temporal operators, which the
+  clausifier never renames, the conjunctions in a disjunction that would
+  give more than 64 clauses are renamed (`(a1 & b1) | ... | (an & bn)`
+  gives 2^n clauses otherwise). This part needs `-r`, as trp++ uses.
 
 Four act on the SNF afterwards, on the new propositions only (the SNF still
 speaks of the propositions of the formula), in `src/ltl/reduce.cc`, whose
@@ -257,8 +260,9 @@ starts with a letter or `_`. A proposition whose name is not such a word,
 such as `a.b` (Spot), `req-1` (NuSMV) or `"x y"`, gets one: each other
 character becomes `_`, and if that name is taken, `_1`, `_2` and so on
 follow (`a.b` becomes `a_b`, or `a_b_1` if the formula also has `a_b`).
-trp++ also renames a proposition named like a word of the SNF syntax
-(`and`, `or`, `not`, `always`, `sometime`, `next`, `order`) by adding `_`.
+trp++ and `ltl2snf` also rename a proposition named like a word of the SNF
+syntax (`and`, `or`, `not`, `always`, `sometime`, `next`, `order`) by adding
+`_`; only `ltl2snf --legacy` keeps the name, as the clausifier does.
 Answers and proofs speak of the SNF names.
 
 ## SNF input

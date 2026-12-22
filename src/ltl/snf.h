@@ -62,6 +62,9 @@ namespace Ltl
         bool until = false;
         // rename a disjunct only where multiplying out would give more
         // clauses (not where the rest of the disjunction is one clause)
+        // In a formula without temporal operators, which is otherwise not
+        // renamed at all, rename the conjunctions in a disjunction that
+        // would give more than SnfTranslator::maxClauses clauses
         bool cnf = false;
         // drop the names that are true at all times (a top-level always)
         bool top = false;
@@ -74,6 +77,8 @@ namespace Ltl
         // present literals before next ones in a clause, as TRP++ reads
         // them (the OCaml code keeps the order of the formula)
         bool order = false;
+
+        bool any() const { return share || until || cnf || top || alias || inline_ || order; }
 
         static Improvements
         all()
@@ -133,6 +138,14 @@ namespace Ltl
         Result dsnfOr(const Node* f, const Node* g);
         Result combine(std::vector<Result>& parts, Kind conn);
         bool translatesToOneClause(const Node* f);
+
+        // formulas without temporal operators (improvement cnf)
+        static constexpr double maxClauses = 64;
+        double clauseCount(const Node* f);
+        const Node* renameLarge(const Node* f, RList& definitions);
+        bool renamesLarge() const { return myRenaming && myImprovements.cnf; }
+        std::unordered_map<const Node*, double> myClauseCount;
+        std::unordered_map<const Node*, const Node*> myRenamedLarge;
 
         // a list of clauses without repetitions, each in the place of its
         // last occurrence (Fofunctions.unionAll on lists of clauses)

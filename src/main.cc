@@ -46,6 +46,7 @@
 #include "interrupthandler.h"
 #include "getopt/options.h"
 #include "ltl/translate.h"
+#include <csignal>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
@@ -76,6 +77,20 @@ using EClause = ClauseSet::EClause;
 using Builder = Builders::Builder<ClauseSet>;
 
 
+// The time limit (--time-limit) while the input is read and translated:
+// nothing polls for signals yet, so the handler reports and stops itself, as
+// HandleSIGINT does later (only write and _exit are safe here). The text is
+// made before the alarm is set.
+static std::string timeLimitReport;
+
+static void
+timeLimitWhileReading(int)
+{
+    const ssize_t ignored = write(STDOUT_FILENO, timeLimitReport.data(), timeLimitReport.size());
+    (void)ignored;
+    _exit(3);
+}
+
 // I use this function instead of main since I emply boost's mechanism
 // to catch "uncought" exceptions. If something bad happens, and I do
 // not catch this, hopefully, boost will do. This usually gives more
@@ -105,9 +120,22 @@ int main(int argc, char **argv)
         // parse command line options
         TRPPPOptions cmdOptions(argc, argv);
 
+        // the time limit covers everything from here on
+        if (cmdOptions.getTimeLimit())
+        {
+            timeLimitReport = "Time limit reached\n";
+            if (!cmdOptions.isQuiet())
+            {
+                timeLimitReport += "Elapsed time " + std::to_string(cmdOptions.getTimeLimit())
+                    + ".000s\n";
+            }
+            std::signal(SIGALRM, timeLimitWhileReading);
+            alarm(cmdOptions.getTimeLimit());
+        }
+
         // parse the file: SNF clauses as they are, an LTL formula after
         // its translation into SNF (--snf, --ltl, --auto)
-        std::string snf;   // the translation; read by the parser in place
+        std::string snf;   // the clauses, if not read from the file; parsed in place
         std::unique_ptr<TRPParser<Builder>> parserOwner;
         bool ltl = cmdOptions.getInputFormat() == InputFormat::ltl;
         std::string text;
@@ -140,10 +168,19 @@ int main(int argc, char **argv)
                 std::cerr << "LTL input: " << e.what() << std::endl;
                 return 1;
             }
+        }
+        else if (cmdOptions.getInputFormat() == InputFormat::automatic)
+        {
+            // not from the file again: a pipe can only be read once
+            snf.swap(text);
+        }
+        if (cmdOptions.getInputFormat() != InputFormat::snf)
+        {
+            // (never empty: looksLikeSnf has seen a word, or it is a translation)
             FILE* input = fmemopen(&snf[0], snf.size(), "r");
             if (!input)
             {
-                std::cerr << "Cannot read the translated input" << std::endl;
+                std::cerr << "Cannot read the clauses from memory" << std::endl;
                 return 1;
             }
             parserOwner.reset(new TRPParser<Builder>(input, cmdOptions.getOrderFileName()));
@@ -199,7 +236,6 @@ int main(int argc, char **argv)
             bool found = false;
             int foundLength = 0;
             only.start([&found, &foundLength](int length, int) { found = true; foundLength = length; });
-            alarm(cmdOptions.getTimeLimit());
             while (!only.isFinished())
             {
                 SignalHandling::processPending();
@@ -249,10 +285,6 @@ int main(int argc, char **argv)
                 });
         }
 #endif
-        if (cmdOptions.getTimeLimit())
-        {
-            alarm(cmdOptions.getTimeLimit());
-        }
         bool result = prover.search(cmdOptions);
 #ifdef TRP_HAVE_CADICAL
         if (SignalHandling::answered().test_and_set())
