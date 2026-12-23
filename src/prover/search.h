@@ -137,6 +137,8 @@ namespace TemporalProver
         }
 
     private:
+        typedef typename ClauseSet::Provenance Provenance;
+
         unsigned long
         resolventsSoFar() const
         {
@@ -302,7 +304,7 @@ namespace TemporalProver
                         options.getCountingMaxRounds(), options.getCountingCertificate()))
             {
                 myClauseSet.push_back(ClauseSet::make_uclause(
-                            typename ClauseSet::LiteralList(), myCountingEarly->getInfo()));
+                            typename ClauseSet::LiteralList(), Provenance(Provenance::note, Provenance::addNote(myCountingEarly->getInfo()))));
                 std::pair<bool, bool> early = myClauseSet.saturate(options);
                 if (early.first)
                     return true;
@@ -334,7 +336,7 @@ namespace TemporalProver
             {
                 eventualityLiterals.push_back(i->getEventuality());
             }
-            std::sort(eventualityLiterals.begin(), eventualityLiterals.end());
+            std::sort(eventualityLiterals.begin(), eventualityLiterals.end(), ClauseSet::Literal::byKey);
             eventualityLiterals.erase(
                     std::unique(eventualityLiterals.begin(), eventualityLiterals.end()),
                     eventualityLiterals.end());
@@ -435,7 +437,7 @@ namespace TemporalProver
                         options.getCountingMaxRounds(), options.getCountingCertificate()))
             {
                 myClauseSet.push_back(ClauseSet::make_uclause(
-                            typename ClauseSet::LiteralList(), myCounting->getInfo()));
+                            typename ClauseSet::LiteralList(), Provenance(Provenance::note, Provenance::addNote(myCounting->getInfo()))));
                 result = myClauseSet.saturate(options);
                 if (result.first)
                     return true;
@@ -579,7 +581,7 @@ namespace TemporalProver
                         {
                             frameLoop.push_back(ClauseSet::make_uclause(
                                         typename ClauseSet::LiteralList(c.begin(), c.end()),
-                                        "frame"));
+                                        Provenance::frame));
                         }
                         loopExists = !certificates.empty();
                         Profiling::endLoopSearch(loopExists, frameLoop.size(),

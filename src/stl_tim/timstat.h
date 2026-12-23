@@ -35,12 +35,13 @@ namespace PropositionalProver
     class Statistics
     {
     private:
-        int myNumberOfResolvents;
-        int myNumberOfUniversalResolvents;
-        int myNumberOfForwardSubsumptions;
-        int myNumberOfBackwardSubsumptions;
-        int myNumberOfIndividualSubsumptions;
-        int myNumberOfFSRs;
+        // (a run of a few hours makes more than 2^32 resolvents)
+        unsigned long myNumberOfResolvents;
+        unsigned long myNumberOfUniversalResolvents;
+        unsigned long myNumberOfForwardSubsumptions;
+        unsigned long myNumberOfBackwardSubsumptions;
+        unsigned long myNumberOfIndividualSubsumptions;
+        unsigned long myNumberOfFSRs;
     public:
 
         Statistics()
@@ -48,72 +49,72 @@ namespace PropositionalProver
         { }
 
         void
-        addResolvents(int number)
+        addResolvents(unsigned long number)
         {
             myNumberOfResolvents += number;
         }
 
         void
-        addUniversalResolvents(int number)
+        addUniversalResolvents(unsigned long number)
         {
             myNumberOfUniversalResolvents += number;
         }
 
         void
-        addForwardSubsumptions(int number)
+        addForwardSubsumptions(unsigned long number)
         {
             myNumberOfForwardSubsumptions += number;
         }
 
         void
-        addBackwardSubsumptions(int number)
+        addBackwardSubsumptions(unsigned long number)
         {
             myNumberOfBackwardSubsumptions += number;
         }
 
         void
-        addIndividualSubsumptions(int number)
+        addIndividualSubsumptions(unsigned long number)
         {
             myNumberOfIndividualSubsumptions += number;
         }
 
         void
-        addFSR(int number)
+        addFSR(unsigned long number)
         {
             myNumberOfFSRs += number;
         }
 
-        int
+        unsigned long
         getNumberOfResolvents() const
         { 
             return myNumberOfResolvents;
         }
 
-        int
+        unsigned long
         getNumberOfUniversalResolvents() const
         { 
             return myNumberOfUniversalResolvents;
         }
 
-        int
+        unsigned long
         getNumberOfForwardSubsumptions() const
         { 
             return myNumberOfForwardSubsumptions;
         }
 
-        int
+        unsigned long
         getNumberOfBackwardSubsumptions() const
         { 
             return myNumberOfBackwardSubsumptions;
         }
 
-        int
+        unsigned long
         getNumberOfIndividualSubsumptions() const
         { 
             return myNumberOfIndividualSubsumptions;
         }
 
-        int
+        unsigned long
         getTotalNumberOfSubsumptions() const
         { 
             return getNumberOfForwardSubsumptions() + 
@@ -121,29 +122,10 @@ namespace PropositionalProver
                 getNumberOfIndividualSubsumptions();
         }
 
-        int
+        unsigned long
         getNumberOfFSRs() const
         {
             return myNumberOfFSRs;
-        }
-
-        Statistics&
-        operator+= (const Statistics& stat)
-        {
-            myNumberOfResolvents += stat.getNumberOfResolvents();
-            myNumberOfUniversalResolvents += stat.getNumberOfUniversalResolvents();
-            myNumberOfForwardSubsumptions += stat.getNumberOfForwardSubsumptions();
-            myNumberOfBackwardSubsumptions += stat.getNumberOfBackwardSubsumptions();
-            myNumberOfIndividualSubsumptions += stat.getNumberOfIndividualSubsumptions();
-            myNumberOfFSRs += stat.getNumberOfFSRs();
-            return *this;
-        }
-
-        Statistics
-        operator+ (const Statistics& stat)
-        {
-            Statistics r = stat;
-            return r+=*this;
         }
 
     };

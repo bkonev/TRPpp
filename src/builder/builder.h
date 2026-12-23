@@ -87,6 +87,7 @@ namespace Builders
             typedef typename ClauseSet::Literal Literal;
             typedef typename ClauseSet::LiteralList LiteralList;
             typedef typename ClauseSet::Proposition Proposition;
+            typedef typename ClauseSet::Provenance Provenance;
 
         private:
             mutable std::vector<std::unique_ptr<building_obj>> arena_;
@@ -152,9 +153,6 @@ namespace Builders
             struct literallist_obj : public building_obj
             {
                 LiteralList ll;
-                //literallist_obj(const LiteralList& _ll)
-                //: ll(_ll)
-                //{ }
                 virtual void 
                 dummy_function() { }
             };
@@ -180,6 +178,7 @@ namespace Builders
             };
         public: 
 
+            // moves the clause set out of the object
             static ClauseSet 
             getClauseSet(const pbuilding_obj o) 
             {
@@ -188,7 +187,7 @@ namespace Builders
                     throw TypeMissmatch("getClauseSet: o is not a clause set");
                 else
                 {
-                    return pcl->cl;
+                    return std::move(pcl->cl);
                 }
             }
 
@@ -277,7 +276,7 @@ namespace Builders
                 // a dirty hack to check if the empty clause is in the input
                 if (pll->ll.begin() == pll->ll.end()) {throw EmptyClauseInInput();}
                 // do the job
-                return make_obj<initclause_obj>(ClauseSet::make_iclause(pll->ll, "I"));
+                return make_obj<initclause_obj>(ClauseSet::make_iclause(pll->ll, Provenance::inputInitial));
             }
         
             virtual pbuilding_obj
@@ -287,7 +286,7 @@ namespace Builders
                 if (!pll)
                     throw TypeMissmatch("Universal clause: Literal List");
                 // do the job
-                return make_obj<univclause_obj>(ClauseSet::make_uclause(pll->ll, "U"));
+                return make_obj<univclause_obj>(ClauseSet::make_uclause(pll->ll, Provenance::inputUniversal));
             }
         
             virtual pbuilding_obj
@@ -300,7 +299,7 @@ namespace Builders
                 if (!pll2)
                     throw TypeMissmatch("Step clause: Second Literal List");
                 // do the job
-                return make_obj<stepclause_obj>(ClauseSet::make_sclause(pll1->ll, pll2->ll, "S"));
+                return make_obj<stepclause_obj>(ClauseSet::make_sclause(pll1->ll, pll2->ll, Provenance::inputStep));
             }
 
             virtual pbuilding_obj
@@ -313,7 +312,7 @@ namespace Builders
                 if (!pl)
                     throw TypeMissmatch("Eventuality clause: Literal");
                 // do the job
-                return make_obj<eventclause_obj>(ClauseSet::make_eclause(pll->ll, pl->l, "E"));
+                return make_obj<eventclause_obj>(ClauseSet::make_eclause(pll->ll, pl->l, Provenance::inputEventuality));
             }
 
             virtual pbuilding_obj 

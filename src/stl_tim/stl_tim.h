@@ -122,9 +122,9 @@ namespace PropositionalProver
             bool loopSearch;
         };
         static PClause 
-        make_clause(const LiteralList& ll, const std::string& str)
+        make_clause(const LiteralList& ll, const Provenance& provenance)
         {
-            return PClause(new Clause(ll, str));
+            return PClause(Clause::make(SortedLiteralList(ll), provenance));
         }
         // Makes saturate() delete step clauses P => next D such that a
         // universal clause of clauseSet contradicts P. clauseSet is not
@@ -197,8 +197,8 @@ namespace PropositionalProver
         // the universal clause found has not w or l. (Another universal
         // clause without them may be included in the range all the
         // same.)
-        static const unsigned int allOnes = static_cast<unsigned int>(-1);
-        unsigned int
+        static const clauseid_t allOnes = static_cast<clauseid_t>(-1);
+        clauseid_t
         holdsOnRelevantStates(Clause::const_iterator begin,
                 Clause::const_iterator end, bool* byGoal = 0) const;
 
@@ -227,7 +227,7 @@ namespace PropositionalProver
         }
 
         // the same for a clause without step_next literals
-        unsigned int
+        clauseid_t
         holdsOnRelevantStates(const PClause& c) const
         {
             return holdsOnRelevantStates(c->begin(), c->end());

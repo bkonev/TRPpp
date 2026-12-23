@@ -29,10 +29,9 @@
 #include "subsumptionindex.h"
 #include "keycomparator.h"
 #include <cstdint>
+#include <limits>
 #include <unordered_set>
-#include <sstream>
 #include <vector>
-#include "misc/i2s.h"
 #include "interrupthandler.h"
 
 namespace PropositionalProver
@@ -58,31 +57,13 @@ namespace PropositionalProver
     }
 #endif // DEBUG
 
-    // Signature for the inner subsumption pre-filter: one bit per
-    // (proposition, sign), modulo 64.
-    static inline std::uint64_t
-    innerSignature(const PClause& clause)
-    {
-        std::uint64_t signature = 0;
-        for (Clause::const_iterator it = clause->begin();
-                it != clause->end();
-                ++it)
-        {
-            const unsigned int bit =
-                (2u * static_cast<unsigned int>(it->getProposition().getId()) +
-                 (it->getSign() ? 1u : 0u)) % 64u;
-            signature |= (std::uint64_t(1) << bit);
-        }
-        return signature;
-    }
-
     // The first current-state literal of a loop-mode clause: its literals
     // are sorted with the step_next ones first.
-    static inline Clause::iterator
-    currentPartBegin(const PClause& clause)
+    static inline Clause::const_iterator
+    currentPartBegin(const LiteralRange& clause)
     {
-        Clause::iterator i = clause->begin();
-        const Clause::iterator iend = clause->end();
+        Clause::const_iterator i = clause.begin();
+        const Clause::const_iterator iend = clause.end();
         while ((i != iend)
                 && (i->getAttribute().getType() == Attribute::step_next))
         {
@@ -94,11 +75,11 @@ namespace PropositionalProver
     // Has the clause w or not l in its current part? (w is the waiting
     // literal, l the eventuality literal of a relevant loop search.)
     static inline bool
-    trueAtRelevantStates(const PClause& clause, const Literal& waiting,
+    trueAtRelevantStates(const LiteralRange& clause, const Literal& waiting,
             const Literal& goal)
     {
-        const Clause::iterator iend = clause->end();
-        for (Clause::iterator i = currentPartBegin(clause); i != iend; ++i)
+        const Clause::const_iterator iend = clause.end();
+        for (Clause::const_iterator i = currentPartBegin(clause); i != iend; ++i)
         {
             if (i->getProposition() == waiting.getProposition())
             {
@@ -118,7 +99,7 @@ namespace PropositionalProver
         return false;
     }
 
-    unsigned int
+    clauseid_t
     ClauseSet::holdsOnRelevantStates(Clause::const_iterator begin,
             Clause::const_iterator end, bool* byGoal) const
     {
@@ -188,12 +169,12 @@ namespace PropositionalProver
 #endif // DEBUG
         if (!byGoal)
         {
-            return myCurrentState->universalSubsumesLiterals(query.begin(),
-                    query.end());
+            return myCurrentState->universalSubsumesLiterals(query.data(),
+                    query.data() + query.size());
         }
         PClause found;
-        const unsigned int result = myCurrentState->universalSubsumesLiterals(
-                query.begin(), query.end(), &found);
+        const clauseid_t result = myCurrentState->universalSubsumesLiterals(
+                query.data(), query.data() + query.size(), &found);
         *byGoal = false;
         if (result)
         {
@@ -221,7 +202,7 @@ namespace PropositionalProver
             // able to end this
             SignalHandling::processPending();
             const PClause clause = *c;
-            const Clause::const_iterator now = currentPartBegin(clause);
+            const Clause::const_iterator now = currentPartBegin(*clause);
             if ((now != clause->end())
                     && holdsOnRelevantStates(now, clause->end()))
             {
@@ -242,16 +223,23 @@ namespace PropositionalProver
 
         bool anythingNew = false;
 
+        // the resolvents of the current clause; those not deleted below
+        // become clauses
+        Resolvents newlist;
+        // for the inner simplification; size and signature are such that
+        // the test fails if the resolvent is deleted
+        struct InnerCandidate
+        {
+            Signature signature;
+            size_t size;
+        };
+        std::vector<InnerCandidate> innerCandidates;
+
         while (passive.size())
         {
             SignalHandling::processPending();
             // getting the next clause
 
-//                        TRACE(resolutionModule, {
-//                        std::cerr << "Selecting from:" << std::endl;
-//                        passive.dump(std::cerr);
-//                        std::cerr <<  std::endl;
-//                        });
             PClause current = passive.select();
                          TRACE(resolutionModule, {
                                  std::cerr << "Selected clause: ";
@@ -266,7 +254,7 @@ namespace PropositionalProver
                 return std::make_pair(true, true);
             }
             // checking whether it is redundand: DISCOUNT algorithm
-            unsigned int tmpResult = active.forwardSubsumption(current);
+            clauseid_t tmpResult = active.forwardSubsumption(*current);
             if (tmpResult)
             {
 #ifdef COLLECT_STAT
@@ -307,19 +295,14 @@ namespace PropositionalProver
 #endif // DEBUG
             // adding to active..
             active.push_back(current);
-            //std::cerr << "going further" << std::endl;
-            //        active.dump(std::cerr);
             // generating of new clauses...
-            // returns a pointer on a list of generated clauses
-            std::list<PClause> newlist;
+            newlist.clear();
             active.resolve(current, newlist);
 
             bool hasEmptyClause = false;
-            for (std::list<PClause>::const_iterator it = newlist.begin();
-                    it != newlist.end();
-                    ++it)
+            for (size_t p = 0; p < newlist.size(); ++p)
             {
-                if ((*it)->size() == 0)
+                if (newlist[p].size() == 0)
                 {
                     hasEmptyClause = true;
                     break;
@@ -327,58 +310,35 @@ namespace PropositionalProver
             }
 
             // Inner simplification: a new clause is redundant if another
-            // remaining new clause subsumes it (as rangeSubsumes over
-            // newlist did). Each candidate pair is first filtered by
-            // size and by a 64-bit signature of (proposition, sign):
-            // clauseSubsumes(c, d) implies that every (proposition, sign)
-            // of c occurs in d, so sig(c) & ~sig(d) != 0 rules it out.
-            struct InnerCandidate
-            {
-                PClause clause;
-                std::uint64_t signature;
-                size_t size;
-                bool alive;
-            };
-            std::vector<InnerCandidate> innerCandidates;
+            // remaining new clause subsumes it. Each candidate pair is
+            // first filtered by size and by the signatures.
             const bool useInnerScan = (newlist.size() > 1) && (!hasEmptyClause);
+            innerCandidates.clear();
             if (useInnerScan)
             {
-                innerCandidates.reserve(newlist.size());
-                for (std::list<PClause>::const_iterator it = newlist.begin();
-                        it != newlist.end();
-                        ++it)
+                for (size_t p = 0; p < newlist.size(); ++p)
                 {
-                    InnerCandidate cand;
-                    cand.clause = *it;
-                    cand.signature = innerSignature(*it);
-                    cand.size = (*it)->size();
-                    cand.alive = true;
-                    innerCandidates.push_back(cand);
+                    innerCandidates.push_back(InnerCandidate{
+                            signatureOf(newlist[p]), newlist[p].size()});
                 }
             }
-//TRACE(resolutionModule, {
-  //std::cerr << "newlist befoure simplifications:";
-  //newlist.dump(std::cerr);
-  //std::cerr << endl;
-//});
             // a clause was deleted that the ordinary left-hand-side check
             // would have kept
             bool relevantDeletion = false;
             bool emptyKept = false;
-            size_t innerPos = 0; // position of *p in innerCandidates
-            for (std::list<PClause>::iterator p = newlist.begin();
-                    p != newlist.end();)
+            for (size_t p = 0; p < newlist.size(); ++p)
             {
+                const LiteralRange clause = newlist[p];
                 SignalHandling::processPending();
 #ifdef COLLECT_STAT
                 ourStatistics.addResolvents(1);
-                if(((*p)->size() !=0) && ((*p)->getLeadingLiteral().getAttribute() == PropositionalProver::universal_attr))
+                if((clause.size() !=0) && (clause.getLeadingLiteral().getAttribute() == PropositionalProver::universal_attr))
                 {
                     ourStatistics.addUniversalResolvents(1);
                 }
 #endif //COLLECT_STAT
                 bool redundand = false;
-                if (relevantPrune && trueAtRelevantStates(*p,
+                if (relevantPrune && trueAtRelevantStates(clause,
                             myRelevantLiterals[0], myRelevantLiterals[1]))
                 {
                     // Relevant loop search for l with w = w_l: only what
@@ -397,7 +357,7 @@ namespace PropositionalProver
                     redundand = true;
                 }
                 // inner simplification of new clauses...
-                else if ((*p)->size() == 0)
+                else if (clause.size() == 0)
                 {
                     if (emptyKept)
                     {
@@ -420,20 +380,16 @@ namespace PropositionalProver
                 }
                 else if (useInnerScan)
                 {
-                    const InnerCandidate& self = innerCandidates[innerPos];
-                    for (std::vector<InnerCandidate>::const_iterator candIt =
-                                innerCandidates.begin();
-                            candIt != innerCandidates.end();
-                            ++candIt)
+                    const InnerCandidate self = innerCandidates[p];
+                    for (size_t c = 0; c < innerCandidates.size(); ++c)
                     {
-                        if ((!candIt->alive) ||
-                                (candIt->size > self.size) ||
-                                (candIt->signature & ~self.signature) ||
-                                (candIt->clause.get() == self.clause.get()))
+                        if ((innerCandidates[c].signature & ~self.signature) ||
+                                (innerCandidates[c].size > self.size) ||
+                                (c == p))
                         {
                             continue;
                         }
-                        if (clauseSubsumes(candIt->clause, *p))
+                        if (subsumes(newlist[c], clause))
                         {
 #ifdef COLLECT_STAT
                             ourStatistics.addIndividualSubsumptions(1);
@@ -447,7 +403,7 @@ namespace PropositionalProver
                 if (!redundand)
                 {
                     // simplification of new clauses by active
-                    tmpResult = active.forwardSubsumption(*p);
+                    tmpResult = active.forwardSubsumption(clause);
                     if(tmpResult)
                     {
 #ifdef COLLECT_STAT
@@ -463,7 +419,7 @@ namespace PropositionalProver
                     }
                     else
                     {
-                        tmpResult = passive.forwardSubsumption(*p);
+                        tmpResult = passive.forwardSubsumption(clause);
                         if(tmpResult)
                         {
 #ifdef COLLECT_STAT
@@ -496,10 +452,10 @@ namespace PropositionalProver
                                 // has checked that not w or l is not
                                 // subsumed.
                                 const Clause::const_iterator now =
-                                    currentPartBegin(*p);
+                                    currentPartBegin(clause);
                                 bool byGoal = false;
-                                tmpResult = (now == (*p)->end()) ? 0
-                                    : holdsOnRelevantStates(now, (*p)->end(),
+                                tmpResult = (now == clause.end()) ? 0
+                                    : holdsOnRelevantStates(now, clause.end(),
                                             &byGoal);
                                 if (tmpResult && byGoal)
                                 {
@@ -512,7 +468,7 @@ namespace PropositionalProver
                             else
                             {
                                 tmpResult =
-                                    myCurrentState->contradictsLeftHandSide(*p);
+                                    myCurrentState->contradictsLeftHandSide(clause);
                             }
                             if(tmpResult)
                             {
@@ -527,17 +483,13 @@ namespace PropositionalProver
 
                 if (redundand)
                 {
+                    newlist.markDeleted(p);
                     if (useInnerScan)
                     {
-                        innerCandidates[innerPos].alive = false;
+                        innerCandidates[p] = InnerCandidate{
+                            ~Signature(0), std::numeric_limits<size_t>::max()};
                     }
-                    p = newlist.erase(p);
                 }
-                else 
-                {
-                    ++p;
-                }
-                ++innerPos;
             }
             if (relevantDeletion && !myRelevantScanned)
             {
@@ -557,14 +509,8 @@ namespace PropositionalProver
                 // iteration (removeRelevantDead).
                 if (myRelevantScanAfter == 0)
                 {
-                    unsigned long activeClauses = 0;
-                    for (Active::const_iterator c = active.begin();
-                            c != active.end(); ++c)
-                    {
-                        ++activeClauses;
-                    }
                     myRelevantScanAfter = myRelevantStatistics.deleted
-                        + activeClauses / 4;
+                        + active.size() / 4;
                 }
                 if (myRelevantStatistics.deleted >= myRelevantScanAfter)
                 {
@@ -574,98 +520,48 @@ namespace PropositionalProver
                 }
             }
             // put what rests into passive
-//TRACE(resolutionModule, {            
-  //std::cerr << "newlist after simplifications:";
-  //newlist.dump(std::cerr);
-  //std::cerr << endl;
-//});
             bool success = false; //is empty clause generated?
-            std::list<PClause>::const_iterator cpend = newlist.end();
-            for (std::list<PClause>::const_iterator p = newlist.begin();
-                    p != cpend;
-                    ++p)
+            for (size_t p = 0; p < newlist.size(); ++p)
             {
+                if (newlist.isDeleted(p))
+                {
+                    continue;
+                }
+                const PClause clause(newlist.makeClause(p));
                 SignalHandling::processPending();
                 // only if we put anything new into passive, 
                 // we consider that something new was generated
                 anythingNew = true;
-                if ((*p)->size() == 0)
+                if (clause->size() == 0)
                     success = true;
-                // simplifying Active by the newly generated clauses
-                // depricated: it was not here all the time and works 
-                // resonably well...
-                // active.backwardSubsumption(*p, ourStatistics);
-                // 
-                //
-                //if (((!success) && (f.useFSR)) && (!(f.loopSearch&&((*p)->getLeadingLiteral().getAttribute() == step_now_attr))))
+                // Active is not simplified by the new clauses here: that
+                // was tried, and it works reasonably well without.
                 if (((!success) && (f.useFSR)) && (!f.loopSearch))
                 {
-                    // SimplifyByFS
-                    //
-                    // for efficiency
-                    for(Clause::iterator tCi = (*p)->begin();
-                            tCi != (*p)->end(); )
+                    // SimplifyByFS: a literal goes if an active clause
+                    // subsumes the clause with this literal negated.
+                    // (The order of literals does not depend on the sign.)
+                    for(Clause::iterator tCi = clause->begin();
+                            tCi != clause->end(); )
                     { 
                         SignalHandling::processPending();
-                        // if in loop search,
-                        // do not allow resolutions in step_now part 
-                        // (goes into next loop candidate)
-                        //if(f.loopSearch&&(tCi->getAttribute() == step_now_attr))
-                        //{
-                        //    break;
-                        //}
-std::string keptTmpStr;
-TRACE(FSRModule, {
-        std::ostringstream ost;
-        (*p)->dump(ost);
-        keptTmpStr = ost.str();
-
-        /*std::cerr << "FSR Current literal: ";
-        tCi->dump(std::cerr);
-        std::cerr << std::endl;*/
-        });
                         tCi->negate();
-/*
-        std::cerr << "FSR negated literal: ";
-        tCi->dump(std::cerr);
-        std::cerr << std::endl << "*p = ";
-        (*p)->dump(std::cerr);
-        std::cerr << std::endl;
-*/
-                        SortedLiteralList tmpSL;
-                        for(Clause::const_iterator litIt = (*p)->begin();
-                                litIt != (*p)->end();
-                                ++litIt)
-                        {
-                            tmpSL.push_back(*litIt);
-                        }
-                        PClause tmpClause(new Clause(tmpSL));
-/*
-TRACE(FSRModule, {
-        std::cerr << "tmpclause = ";
-        tmpClause -> dump(std::cerr);
-        std::cerr << std::endl;
-        });
-*/
-                        tmpResult = active.forwardSubsumption(tmpClause);
+                        tmpResult = active.forwardSubsumption(*clause);
                         // changing it back
                         tCi->negate();
                         if(tmpResult)
                         {
-                            tCi = (*p)->erase(tCi);
-/*
-        std::cerr << std::endl << "*p = ";
-        (*p)->dump(std::cerr);
-        std::cerr << std::endl;
-*/
-                            (*p)->addInfo(std::string("+FSR(")+itos(tmpResult)+")");
-                            if ((*p)->size() == 0)
+TRACE(FSRModule, {
+                                    std::cerr << "clause ";
+                                    clause->dump(std::cerr);
+                                    std::cerr << " simplified by FSR(" << tmpResult <<") to " ;
+});
+                            tCi = clause->erase(tCi);
+                            clause->addReduction(tmpResult);
+                            if (clause->size() == 0)
                                 success = true;
 TRACE(FSRModule, {
-                                    std::cerr << "clause " << keptTmpStr;
-                                    //(*p)->dump(std::cerr); 
-                                    std::cerr << " simplified by FSR(" << tmpResult <<") to " ;
-                                    (*p)->dump(std::cerr);
+                                    clause->dump(std::cerr);
                                     std::cerr << std::endl;
 });
 #ifdef COLLECT_STAT
@@ -679,17 +575,14 @@ TRACE(FSRModule, {
                     }
                 }
 
-                passive.push_back(*p); // still, we do not want to loos
-                                       // the generated clauses (might
-                                       // be useful)
+                passive.push_back(clause); // still, we do not want to loos
+                                           // the generated clauses (might
+                                           // be useful)
             }
             if (success)
                 // it is always the case: if empty clause is here, it's a 
                 // new information
                 return std::make_pair(true, true);
-            // the following command would put everything into passive,
-            // but we need to ch
-            //std::copy(newlist.begin(),newlist.end(),back_inserter(passive));
         } // while(passive.size())
         return std::make_pair(false, anythingNew); // passive is empty, 
                                                    // empty clause not derived
@@ -699,10 +592,10 @@ TRACE(FSRModule, {
     {
         os << "order(" ;
         Proposition::const_iterator i = Proposition::begin();
-        os << (i++)->second;
+        os << *i++;
         for(; i != Proposition::end(); ++i)
         {
-            os << ", " << i->second;
+            os << ", " << *i;
         }
         os << ")." << std::endl;
         get_first().dump(os);

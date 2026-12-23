@@ -25,55 +25,18 @@
 /* *                                                        * */
 /* ********************************************************** */
 /**************************************************************/
-#include <algorithm>
 #include "stl_tim_adaptor.h"
 #include "stl_tim/attribute.h"
-namespace Exceptions
-{
-    class AdaptorException : public Exception
-    {
-    public:
-        virtual void 
-        module(std::ostream& os) const
-        {
-            os << "Adaptor";
-        }
-    }; // class ClauseSetException
-    class IllegalMode : public AdaptorException
-    {
-    public:
-        virtual void 
-        what (std::ostream& os) const
-        {
-            os << "Illegal operation mode aquired" << std::endl;
-        }
-    }; //class IndexInconsistent
-} // namespace Exceptions
 
 namespace Adaptors
 {
-    using namespace Exceptions;
     void
-    Adaptor::setMode(Adaptor::OperationMode mode = Adaptor::normal)
+    Adaptor::setMode(Adaptor::OperationMode mode)
     {
         ourMode = mode;
-        //ourMode = Adaptor::normal;
-        switch(ourMode)
-        {
-            case normal:
-                // PropositionalProver::Attribute::setComparator(&PropositionalProver::normalComparator);
-                PropositionalProver::Attribute::setCompatibilitiser(&PropositionalProver::normalCompatibilitiser);
-                PropositionalProver::Attribute::setEqualizer(&PropositionalProver::normalEqualizer);
-                break;
-            case loopSearch:
-                // PropositionalProver::Attribute::setComparator(&PropositionalProver::loopSearchComparator);
-                PropositionalProver::Attribute::setCompatibilitiser(&PropositionalProver::loopSearchCompatibilitiser);
-                PropositionalProver::Attribute::setEqualizer(&PropositionalProver::loopSearchEqualizer);
-                break;
-            default:
-                throw IllegalMode() ;
-                break;
-        }
+        PropositionalProver::Attribute::setRelations(mode == loopSearch
+                ? PropositionalProver::loopSearchRelations
+                : PropositionalProver::normalRelations);
     }
 
     Adaptor::OperationMode Adaptor::ourMode;

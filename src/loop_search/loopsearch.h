@@ -147,6 +147,7 @@ namespace TemporalProver
     public:
         typedef std::vector<typename ClauseSet::UClause> _Base;
         typedef typename ClauseSet::Literal Literal;
+        typedef typename ClauseSet::Provenance Provenance;
         typedef typename _Base::iterator iterator;
         typedef typename _Base::const_iterator const_iterator;
         // Note
@@ -265,7 +266,7 @@ namespace TemporalProver
 
         // initially, the list contains false (empty clause)
         static LiteralList emptyLiteralList;
-        this->push_back(ClauseSet::make_uclause(emptyLiteralList, "loop U"));
+        this->push_back(ClauseSet::make_uclause(emptyLiteralList, Provenance::loopEmpty));
 
 //int loopSearchIterations = 0;
 
@@ -303,7 +304,7 @@ namespace TemporalProver
                 // clause set
                 typename ClauseSet::SClause tmpClause =
                     ClauseSet::make_sclause(emptyLiteralList, literalList,
-                            std::string("loop S ") + itos(i->getId()));
+                            Provenance(Provenance::loopCandidate, i->getId()));
                 myClauseSet.push_back(tmpClause);
             }
             // recall: mode is loopSearch
@@ -317,7 +318,7 @@ namespace TemporalProver
 
             // extract clauses of the form ...=>next(False), i.e.
             // with empty 'step_next' part
-            _Base newClauseList(myClauseSet.next_false_as_universal_begin(), myClauseSet.next_false_as_universal_end());
+            _Base newClauseList(myClauseSet.getLoopCandidate());
             myClauseSet.rollback();
             if (myOptions.getRelevantLoops() != RelevantLoops::off)
             {
@@ -465,7 +466,7 @@ namespace TemporalProver
             // the top).
             static const typename ClauseSet::LiteralList noLiterals;
             const typename ClauseSet::UClause empty =
-                ClauseSet::make_uclause(noLiterals, "relevance");
+                ClauseSet::make_uclause(noLiterals, Provenance::relevance);
             if (myClauseSet.holdsOnRelevantStates(empty.getInternalRep()))
             {
                 ++Profiling::counters().relevantSkipped;

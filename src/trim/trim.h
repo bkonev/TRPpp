@@ -28,10 +28,9 @@
 #ifndef __TRIM_H__
 #define __TRIM_H__
 
-#include <list>
+#include <vector>
 #include <string>
 #include <iostream>
-#include "adaptor/adaptor_concept.h"
 #include "adaptor/stl_tim_adaptor.h"
 
 namespace TRIMs
@@ -40,22 +39,14 @@ namespace TRIMs
     template <typename _Adaptor>
         // this class extends functionality of _Adaptor with 
         // Representation-independent data structures and methods
-        // It also checks that the template parameter supplies it
-        // with all needed functionality
         class TRIM : public _Adaptor
         {
-            //BOOST_CLASS_REQUIRES(_Adaptor, Adaptor_concept);
-            // directly goes from _Adaptor
         public:
             TRIM()
             : _Adaptor(), elist()
             { 
                 InitiateStatic();
             }
-
-            TRIM(const TRIM<_Adaptor>& adaptor)
-            : _Adaptor(adaptor), elist(adaptor.elist)
-            { }
 
             static void
             InitiateStatic()
@@ -67,15 +58,11 @@ namespace TRIMs
             typedef typename _Adaptor::Proposition Proposition;
             typedef typename _Adaptor::Literal Literal;
             typedef typename _Adaptor::LiteralList LiteralList;
+            typedef typename _Adaptor::Provenance Provenance;
             typedef typename _Adaptor::IClause IClause;
             typedef typename _Adaptor::UClause UClause;
             typedef typename _Adaptor::SClause SClause;
             typedef typename _Adaptor::internal_clause_rep internal_clause_rep;
-            typedef typename _Adaptor::const_i_iterator const_i_iterator;
-            typedef typename _Adaptor::const_u_iterator const_u_iterator;
-            typedef typename _Adaptor::const_s_iterator const_s_iterator;
-            typedef typename _Adaptor::const_next_false_as_universal_iterator const_next_false_as_universal_iterator;
-            typedef typename _Adaptor::const_next_false_as_step_iterator const_next_false_as_step_iterator;
             typedef typename _Adaptor::OperationMode OperationMode;
             // added value
             // EClause: E:(literal, literal,..., sometime(literal))
@@ -91,12 +78,6 @@ namespace TRIMs
             public:
                 typedef typename UClause::const_iterator const_present_iterator;
                 typedef const Literal* const_sometime_iterator;
-                EClause()
-                : l(), c()
-                { }
-                EClause(const EClause& _ec)
-                : l(_ec.l), c(_ec.c)
-                {}
                 EClause(const UClause& _uc, const Literal &_l)
                 : l(_l), c(_uc)
                 { }
@@ -117,7 +98,7 @@ namespace TRIMs
                 {
                     return l;
                 }
-                const std::string&
+                std::string
                 getInfo() const
                 {
                     return c.getInfo();
@@ -168,9 +149,9 @@ namespace TRIMs
                 return elist.end();
             }
             static EClause make_eclause(const LiteralList& _ll, 
-                    const Literal& _l, const std::string _s="")
+                    const Literal& _l, const Provenance& from = Provenance())
             {
-                return EClause(_Adaptor::make_uclause(_ll,_s),_l);     
+                return EClause(_Adaptor::make_uclause(_ll,from),_l);     
             }
             e_iterator
             erase(e_iterator pos)

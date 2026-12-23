@@ -104,6 +104,7 @@ namespace Parsers
             return myParseOk;
         }
 
+        // to be called once: the parser does not keep the clause set
         typename _ConcreteBuilder::ClauseSet
         getClauseSet() const;
         

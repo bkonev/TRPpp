@@ -27,149 +27,60 @@
 /**************************************************************/
 #ifndef __COMPOUND_CONTAINER_H__
 #define __COMPOUND_CONTAINER_H__
-#include <utility>
+#include <cstddef>
 #include <iterator>
-#include <iostream>
 
+// Iterates over one range and then over another one. The iterators may be
+// of different types; the values are those of the first (by value, since the
+// first iterator may make its values on the fly).
 template < typename _Iterator1, typename _Iterator2 >
-    struct compound_iterator 
+    class compound_iterator 
     {
-        typedef size_t                      size_type;
-        typedef ptrdiff_t                   difference_type;
-        typedef std::input_iterator_tag     iterator_category;
+    public:
+        typedef std::forward_iterator_tag            iterator_category;
+        typedef std::ptrdiff_t                       difference_type;
         typedef typename _Iterator1::value_type      value_type;
-        typedef typename _Iterator1::pointer         pointer;
-        typedef typename _Iterator1::reference       reference;
+        typedef value_type                           reference;
+        typedef void                                 pointer;
 
-        typedef compound_iterator<_Iterator1, _Iterator2> _Self;
+        compound_iterator(_Iterator1 first, _Iterator1 firstEnd, _Iterator2 second)
+        : myFirst(first), myFirstEnd(firstEnd), mySecond(second)
+        { }
 
-        //compound_iterator()
-        //{ }
-
-        // looks strange but only one of these "currents" is correct
-        // the second one is given as I do not see any other way 
-        // to find the problem that _Iterator1 == _Iterator2 (then,
-        // I cannot select between them by one template parameters)
-        compound_iterator(_Iterator1 current1, _Iterator2 current2,
-                _Iterator1 end, _Iterator2 begin, bool first)
-        : first_end(end), second_begin(begin), current_first(current1), 
-          current_second(current2) // of course, this is not entirely 
-              // correct: values of current1/2 will be updated later
-              // durti hack in order to avoid default constructors
+        bool 
+        operator== (const compound_iterator& other) const
         {
-            if (first)
-            {
-                // to add _Iter == _Iterator1
-                if(current1 != end)
-                {
-                    selected_first = true;
-                    current_first = current1;
-                }
-                else 
-                {
-                    selected_first = false;
-                    current_second = begin;
-                }
-            }
-            else // first == false
-            {
-                selected_first = false;
-                current_second = current2;
-            }
+            return (myFirst == other.myFirst) && (mySecond == other.mySecond);
         }
 
         bool 
-        operator== (const _Self& __x) const
+        operator!= (const compound_iterator& other) const
         {
-            if (this->selected_first && __x.selected_first)
-                    return (this->current_first == __x.current_first);
-                else
-                    if (!(this->selected_first) && !(__x.selected_first)) // 
-                        return (this->current_second == __x.current_second);
-            // else
-            return false;
+            return !operator==(other);
         }
 
-        bool 
-        operator!= (const _Self& __x) const
-        {
-            return !this->operator==(__x);
-        }
-
-        pointer 
-        operator-> ()  const 
-        {
-            if (selected_first)
-                return current_first.operator->();
-            else // selected_first == false
-                return current_second.operator->();
-        }
-
-        reference 
+        value_type 
         operator* () const
         {
-            return *operator->();
+            if (myFirst != myFirstEnd)
+                return *myFirst;
+            return *mySecond;
         }
 
-        _Self& 
+        compound_iterator& 
         operator++()
         {
-            if (selected_first)
-            {
-                ++current_first;
-                if (current_first == first_end) 
-                {
-                    selected_first = false;
-                    current_second = second_begin;
-                }
-            }
-            else // selected_first == false
-            {
-                ++current_second;
-            }
+            if (myFirst != myFirstEnd)
+                ++myFirst;
+            else
+                ++mySecond;
             return *this;
         }
 
-        _Self&
-        operator--()
-        {
-            if (!selected_first)
-            {
-                if (current_second == second_begin)
-                {
-                    selected_first = true;
-                    current_first = first_end;
-                }
-                else // current_second != second_begin
-                    --current_second;
-            }
-            else // selected_first == true
-                --current_first;
-            return *this;
-        }
-
-        _Self
-        operator++(int)
-        {
-            _Self old(*this); 
-            ++*this;
-            return old;
-        }
-
-        _Self
-        operator--(int)
-        {
-            _Self old(*this);
-            --*this;
-            return old;
-        }
-        
     private: 
-        _Iterator1 first_end; // keeping the end of the first range
-        _Iterator2 second_begin; // keeping the beginning of the second 
-        _Iterator1 current_first; // current pointer within the first range
-        _Iterator2 current_second; // current pointer within the second
-        bool selected_first; // still within the first range
+        _Iterator1 myFirst, myFirstEnd;
+        _Iterator2 mySecond; // the beginning of the second range until the
+                             // first one is finished
     };
 
 // this is not a _real_ container, only some really needed members are
@@ -181,58 +92,19 @@ template < typename _First, typename _Second >
         _First first;
         _Second second;
     public:
-        // not all of container functions!
-        typedef typename _First::value_type value_type;
-        typedef typename _First::difference_type difference_type;
-        typedef typename _First::size_type size_type;
-        typedef typename _First::const_reference const_reference;
-        typedef typename _First::reference reference;
-        typedef typename _First::pointer pointer;
-        typedef compound_iterator<typename _First::iterator, typename _Second::iterator> iterator;
         typedef compound_iterator<typename _First::const_iterator, typename _Second::const_iterator> const_iterator;
-    
-        typedef compound_container<_First, _Second> _Self;
+        typedef typename const_iterator::value_type value_type;
 
-        iterator
-        begin()
+        const_iterator
+        begin() const
         {
-            return iterator(first.begin(), /*fake*/ second.begin(), first.end(), second.begin(), true);
-        }
-        const_iterator begin() const
-        {
-            return const_iterator(first.begin(), /*fake*/ second.begin(), first.end(), second.begin(), true);
-        }
-
-        iterator
-        end()
-        {
-            return iterator(/*fake*/ first.end(), second.end(), first.end(), second.begin(), false);
+            return const_iterator(first.begin(), first.end(), second.begin());
         }
 
         const_iterator
         end() const
         {
-            return const_iterator(/*fake*/ first.end(), second.end(), first.end(), second.begin(), false);
-        }
-
-        bool
-        empty() const
-        {
-            return (first.empty() && second.empty());
-        }
-
-        size_type
-        size() const
-        {
-            return (first.size() + second.size());
-        }
-
-        size_type
-        max_size() const
-        {
-            size_type s1 = first.max_size();
-            size_type s2 = second.max_size();
-            return (s1>s2?s2:s1);  //MIN
+            return const_iterator(first.end(), first.end(), second.end());
         }
 
         void 

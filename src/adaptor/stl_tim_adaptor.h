@@ -30,15 +30,14 @@
 
 #include <string>
 #include <iostream>
-#include "misc/iterators.h"
 #include <utility>
 #include <iterator>
+#include <vector>
 #include "stl_tim/stl_tim.h"
 #include "misc/exception.h"
 #include "misc/assert.h"
 #include "config.h"
 #include "getopt/options.h"
-#include "misc/i2s.h"
 
 namespace Adaptors
 {
@@ -60,6 +59,7 @@ namespace Adaptors
         typedef PropositionalProver::Proposition Proposition;
         typedef PropositionalProver::Literal Literal;
         typedef PropositionalProver::LiteralList LiteralList;
+        typedef PropositionalProver::Provenance Provenance;
         // const_clause_iterator iterates over internal representation of
         // clauses (internal_clause_rep*)
         typedef PropositionalProver::Clause::const_iterator clause_const_iterator;
@@ -68,10 +68,8 @@ namespace Adaptors
         // some internal data structures and functions:
         // recall that we keep clauses in some internal representation
         // Thus, we need selecting function objects to distinguish them
-        struct IsInitial;
         struct IsUniversal;
         struct IsStep;
-        struct IsStepNextFalse;
     public:
         // all adaptors _must define_ the following types:
         // IClause: I:(literal, literal,...)
@@ -83,74 +81,16 @@ namespace Adaptors
         // entities generation public interface:
         // these functions take LiteralList, not const LiteralList& for
         // purpose
-        static inline IClause make_iclause(LiteralList ll, const std::string s = "");
-        static inline UClause make_uclause(LiteralList ll, const std::string s = "");
-        static inline SClause make_sclause(LiteralList ll1, LiteralList ll2, const std::string s = "");
+        static inline IClause make_iclause(LiteralList ll, const Provenance& from = Provenance());
+        static inline UClause make_uclause(LiteralList ll, const Provenance& from = Provenance());
+        static inline SClause make_sclause(LiteralList ll1, LiteralList ll2, const Provenance& from = Provenance());
 
-    private:
-        // private accessing information:
-        // used to translate clauses from Adaptee internal representation
-        // into our representation on the fly
-        // Unfortunatelly, I cannot move these definitions apart keeping
-        // class declarations as I did with the other classes above
-        // du to later use of them as template arguments
-        struct toInitial
-        {
-            typedef internal_clause_rep argument_type;
-            typedef IClause result_type;
-            IClause operator() (const internal_clause_rep& clause) const
-            {
-                return IClause(clause);
-            }
-        };
-        struct toUniversal
-        {
-            typedef internal_clause_rep argument_type;
-            typedef UClause result_type;
-            UClause operator() (const internal_clause_rep& clause) const
-            {
-                return UClause(clause);
-            }
-        };
-        struct toStep
-        {
-            typedef internal_clause_rep argument_type;
-            typedef SClause result_type;
-            SClause operator() (const internal_clause_rep& clause) const
-            {
-                return SClause(clause);
-            }
-        };
-    public:
-        // iterators that iterate over specific clauses
-        // I am using boost library here as it simplifies A LOT 
-        // these issue. transform iterator applies a function 
-        // to all object it iterates on; filtering iterator
-        // checks whether objects satisfy a specific retrieval
-        // condition, if yes, iterates on them, skips else
-        typedef Misc::transform_iterator<toInitial, Misc::filter_iterator<IsInitial, internal_clause_collection_rep::const_iterator> >
-            const_i_iterator;
-        typedef Misc::transform_iterator<toUniversal, Misc::filter_iterator<IsUniversal, internal_clause_collection_rep::const_iterator> >
-            const_u_iterator;
-        typedef Misc::transform_iterator<toStep, Misc::filter_iterator<IsStep, internal_clause_collection_rep::const_iterator> >
-            const_s_iterator;
+        // The clauses that a loop search iteration has derived with an empty
+        // next part (P => next false), as universal clauses not P: the
+        // next loop candidate. To be called before rollback().
+        std::vector<UClause>
+        getLoopCandidate() const;
 
-        typedef Misc::transform_iterator<toUniversal, Misc::filter_iterator<IsStepNextFalse, internal_clause_collection_rep::const_iterator> >
-            const_next_false_as_universal_iterator;
-
-        typedef Misc::transform_iterator<toStep, Misc::filter_iterator<IsStepNextFalse, internal_clause_collection_rep::const_iterator> >
-            const_next_false_as_step_iterator;
-
-        // tricki part: sometimes (in loop search) I need to find 
-        // all "step" clauses with empty next part.
-        // The resulting subset can be considered either as a 
-        // set of universal clauses
-        const_next_false_as_universal_iterator 
-        next_false_as_universal_begin() const;
-
-        const_next_false_as_universal_iterator 
-        next_false_as_universal_end() const;
-        
         // saturate the set of clauses by step resolution.
         // returns a pair of booleans (to be replaced with something
         // more verbal): the first is true, if a contradiction was
@@ -214,18 +154,6 @@ namespace Adaptors
 
         // useful operations..
         //  subsumption
-        //  helper class
-    private:
-        template<typename _Clause>
-        struct toInternalRepresentation
-        {
-            typedef _Clause argument_type;
-            typedef internal_clause_rep result_type;
-            result_type operator() (const argument_type& clause) const
-            {
-                return clause.getInternalRep();
-            }
-        };
         // Takes two sets (as ranges) of clauses of THE SAME TYPE
         // if for each clause from the second set there exists a clause
         // from the first subset that subsumes the clause, return true,
@@ -253,19 +181,6 @@ namespace Adaptors
         // in order to improve readability. No entities not declared above
         // should occure till the end of class Adaptor declaration.
     private:
-        struct IsInitial
-        {
-            bool
-            operator() (const internal_clause_rep& clauseRep) const
-            {
-                if (clauseRep->size() == 0) 
-                    return true; // consider the empty clause as initial
-                if(clauseRep->getLeadingLiteral().getAttribute() == PropositionalProver::initial_attr)
-                    return true;
-                else
-                    return false;
-            }
-        };
         struct IsUniversal
         {
             bool
@@ -306,28 +221,6 @@ namespace Adaptors
                         return false;
             }
         };
-        struct IsStepNextFalse
-        {
-            bool
-            operator() (const internal_clause_rep& clauseRep) const
-            {
-                if (clauseRep->size() == 0) 
-                    return false; // it is initial
-                // as step_next-literals are always greater than
-                // step_now-ones, if the leading literal is step_now, then
-                // there is no step_next-literals in the clause
-                // This does not depend on the mode (although we consider
-                // these clauses as step-clauses)
-                if(clauseRep->getLeadingLiteral().getAttribute() == PropositionalProver::step_now_attr)
-                {
-                    return true;
-                }
-                else
-                {
-                    return false;
-                }
-            }
-        };
     public:
         class IClause
         {
@@ -354,13 +247,13 @@ namespace Adaptors
                 return myClause;
             }
 
-            const std::string&
+            std::string
             getInfo() const
             {
                 return myClause->getInfo();
             }
 
-            const int
+            clauseid_t
             getId() const
             {
                 return myClause->getId();
@@ -390,12 +283,12 @@ namespace Adaptors
             {
                 return myClause;
             }
-            const std::string&
+            std::string
             getInfo() const
             {
                 return myClause->getInfo();
             }
-            const int
+            clauseid_t
             getId() const
             {
                 return myClause->getId();
@@ -427,13 +320,13 @@ namespace Adaptors
                 return myClause;
             }
 
-            const std::string&
+            std::string
             getInfo() const
             {
                 return myClause->getInfo();
             }
 
-            const int
+            clauseid_t
             getId() const
             {
                 return myClause->getId();
@@ -446,38 +339,32 @@ namespace Adaptors
     // Since these functions form a time-critical part of the program,
     // they all are inlined.
     //
-    inline Adaptor::const_next_false_as_universal_iterator 
-    Adaptor::next_false_as_universal_begin() const
+    inline std::vector<Adaptor::UClause>
+    Adaptor::getLoopCandidate() const
     {
-        return const_next_false_as_universal_iterator(Misc::make_filter_iterator<IsStepNextFalse>(this->begin(), this->end()));
+        // as step_next-literals are always greater than step_now-ones, a
+        // clause with a leading step_now literal has no step_next-literals.
+        // getForLoop makes no such clause, so all of them are new.
+        const std::vector<internal_clause_rep> clauses = get_first().getAddedStepNow();
+        return std::vector<UClause>(clauses.begin(), clauses.end());
     }
 
-    inline Adaptor::const_next_false_as_universal_iterator 
-    Adaptor::next_false_as_universal_end() const
-    {
-        return const_next_false_as_universal_iterator(Misc::make_filter_iterator<IsStepNextFalse>(this->end(), this->end()));
-    }
-    
     template<typename _Iterator>
         inline bool 
         Adaptor::subsumesOrEqual(const _Iterator firstBegin,  const _Iterator firstEnd, 
                             const _Iterator secondBegin, const _Iterator secondEnd)
         {
-            typedef typename Misc::transform_iterator<toInternalRepresentation<typename std::iterator_traits<_Iterator>::value_type>, _Iterator> transformIterator;
-
-            transformIterator transformFirstBegin(firstBegin);
-            transformIterator transformFirstEnd(firstEnd);
-            for(_Iterator currentSecond = secondBegin;
-                    currentSecond != secondEnd;
-                    ++currentSecond)
+            for(_Iterator second = secondBegin; second != secondEnd; ++second)
             {
-                if (!PropositionalProver::rangeSubsumesOrEqual(
-                            transformFirstBegin, transformFirstEnd, 
-                            currentSecond->getInternalRep()))
+                _Iterator first = firstBegin;
+                while ((first != firstEnd)
+                        && !PropositionalProver::clauseSubsumesOrEqual(
+                            *first->getInternalRep(), *second->getInternalRep()))
                 {
-//std::cerr << "Non-subsumed clause: ";
-//currentSecond->getInternalRep()->dump(std::cerr);
-//std::cerr << std::endl;
+                    ++first;
+                }
+                if (first == firstEnd)
+                {
                     return false;
                 }
             }
@@ -517,12 +404,10 @@ namespace Adaptors
                 LiteralList literalList((*i)->begin(), (*i)->end());
                 SClause tmpSClause =
                 make_sclause(emptyLiteralList,
-                   literalList, (std::string("loop S") + itos((*i)->getId())));
-//tmpSClause.getInternalRep()->dump(std::cerr);
-//std::cerr << std::endl;
+                   literalList, Provenance(Provenance::loopUniversal, (*i)->getId()));
                 this->toFirst(tmpSClause.getInternalRep());
             }
-            if(isStep(*i) && !adaptor.get_first().universalSubsumes(*i))
+            if(isStep(*i) && !adaptor.get_first().universalSubsumes(**i))
             {
                 this->toFirst(*i);
             }
@@ -535,10 +420,7 @@ namespace Adaptors
                 i != end;
                 ++i)
         {
-            std::pair< PropositionalProver::IndexCarier::const_iterator,
-                       PropositionalProver::IndexCarier::const_iterator > candidates = 
-                           get_first().getComplementary(*i);
-            if(candidates.first == candidates.second)
+            if(!get_first().hasComplementary(*i))
                 return true;
         }
         return false;
@@ -592,7 +474,7 @@ namespace Adaptors
     }
 
     inline Adaptor::IClause
-    Adaptor::make_iclause(Adaptor::LiteralList ll, const std::string s)
+    Adaptor::make_iclause(Adaptor::LiteralList ll, const Provenance& from)
     {
         typedef Adaptor::LiteralList::iterator llcit;
         llcit pend = ll.end();
@@ -601,11 +483,11 @@ namespace Adaptors
             // assign correct 'initial' attribute to literals..
             p->setAttribute(PropositionalProver::initial_attr);
         }
-        return Adaptor::IClause(Adaptor::make_clause(ll,s));
+        return Adaptor::IClause(Adaptor::make_clause(ll,from));
     }
 
     inline Adaptor::UClause
-    Adaptor::make_uclause(Adaptor::LiteralList ll, const std::string s)
+    Adaptor::make_uclause(Adaptor::LiteralList ll, const Provenance& from)
     {
         typedef Adaptor::LiteralList::iterator llcit;
         llcit pend = ll.end();
@@ -614,12 +496,12 @@ namespace Adaptors
             // assign correct 'universal' attribute to literals..
             p->setAttribute(PropositionalProver::universal_attr);
         }
-        return Adaptor::UClause(Adaptor::make_clause(ll,s));
+        return Adaptor::UClause(Adaptor::make_clause(ll,from));
     }
 
     inline Adaptor::SClause
     Adaptor::make_sclause(Adaptor::LiteralList ll1,
-            Adaptor::LiteralList ll2, const std::string s)
+            Adaptor::LiteralList ll2, const Provenance& from)
     {
         typedef Adaptor::LiteralList::iterator llcit; 
         llcit pend = ll1.end();
@@ -634,9 +516,8 @@ namespace Adaptors
             // assign correct 'future' attribute to literals
             p->setAttribute(PropositionalProver::step_next_attr);
         }
-        //ll1.splice(ll1.end(),ll2);
         std::copy(ll2.begin(), ll2.end(), std::back_inserter(ll1));
-        return Adaptor::SClause(Adaptor::make_clause(ll1,s));
+        return Adaptor::SClause(Adaptor::make_clause(ll1,from));
     }
 
 } // namespace Adaptors

@@ -28,234 +28,198 @@
 #ifndef __ATTRIBUTE_H__
 #define __ATTRIBUTE_H__
 #include <iostream>
-#include "misc/exception.h"
-//#include <valgrind/memcheck.h>
-
-namespace Exceptions
-{
-    class AttributeException : public Exception
-    {
-    private:
-        const std::string myWhat;
-    public:
-        virtual void 
-        module(std::ostream& os) const
-        {
-            os << "Attribute: ";
-        }
-        virtual void 
-        what (std::ostream& os) const
-        {
-            os << "wrong attribute occured" << myWhat << std::endl;
-        }
-        AttributeException(const std::string& what)
-        : myWhat(what)
-        { }
-    }; // class AttributeException
-}
+#include "misc/assert.h"
 
 namespace PropositionalProver
 {
-    using namespace Exceptions;
-    // Attribute models  First-Order terms.
+    // Attribute models First-Order terms, namely the correspondence is:
+    // initial       0
+    // universal     X
+    // step_now      X
+    // step_next     s(X)
+    //
+    // Everything here is in the header, and all answers come from small
+    // constant tables: attributes are compared in the inner loops of
+    // subsumption and resolution.
     class Attribute
     {
     public:
         enum AttributeType {initial, universal, step_now, step_next};
         static const int attributeTypeSize = 4;
-        //
-        // disactivated as it is not needed for now
-        /*class AttributeComparator
-        {
-        private: 
-            bool myComparisionTable[attributeTypeSize*attributeTypeSize];
-        public:
-            // constructor from an array I know that it is not qute safe but
-            // this is a low-level data, so I do not want to spend time on
-            // object-orientation.. I wonder if this works..
-            //
-            AttributeComparator(const bool* comparisionTable)
-            {
-                for (unsigned int i = 0; i < attributeTypeSize*attributeTypeSize; i++)
-                    myComparisionTable[i] = comparisionTable[i];
-            }
 
-            bool
-            compare(const AttributeType aType1, const AttributeType aType2) const
-            {
-                return myComparisionTable[aType1 * attributeTypeSize + aType2];
-            }
-        }; */
-        class AttributeCompatibilitiser
+        // Which attributes are equal and which are compatible (unify)
+        // depends on the operation mode.
+        struct Relations
         {
-        private: 
-            bool myCompatibilityTable[attributeTypeSize*attributeTypeSize];
-        public:
-            // constructor from an array I know that it is not qute safe but
-            // this is a low-level data, so I do not want to spend time on
-            // object-orientation.. I wonder if this works..
-            AttributeCompatibilitiser(const bool* compatibilityTable)
-            {
-                for (unsigned int i = 0; i < attributeTypeSize*attributeTypeSize; i++)
-                    myCompatibilityTable[i] = compatibilityTable[i];
-            }
-
-            bool 
-            areCompatibleTypes(const AttributeType aType1, const AttributeType aType2) const
-            {
-                return myCompatibilityTable[aType1 * attributeTypeSize + aType2];
-            }
+            bool equal[attributeTypeSize][attributeTypeSize];
+            bool compatible[attributeTypeSize][attributeTypeSize];
         };
 
-        class AttributeEqualizer
-        {
-        private: 
-            bool myEqualityTable[attributeTypeSize*attributeTypeSize];
-        public:
-            // constructor from an array I know that it is not qute safe but
-            // this is a low-level data, so I do not want to spend time on
-            // object-orientation.. I wonder if this works..
-            AttributeEqualizer(const bool* equalityTable)
-            {
-                for (unsigned int i = 0; i < attributeTypeSize*attributeTypeSize; i++)
-                    myEqualityTable[i] = equalityTable[i];
-            }
-
-            bool 
-            areEqual(const AttributeType aType1, const AttributeType aType2) const
-            {
-                return myEqualityTable[aType1 * attributeTypeSize + aType2];
-            }
-        };
     private:
         AttributeType myType;
-        //static const AttributeComparator*       ourAttributeComparator; 
-        static const AttributeCompatibilitiser* ourCompatibilitiser;
-        static const AttributeEqualizer*        ourEqualizer;
+
+        // the relations of the present mode, one bit for each pair
+        static inline unsigned int ourEqual = 0;
+        static inline unsigned int ourCompatible = 0;
+
+        static constexpr unsigned int
+        pair(AttributeType type1, AttributeType type2)
+        {
+            return static_cast<unsigned int>(type1) * attributeTypeSize
+                + static_cast<unsigned int>(type2);
+        }
+
+        static constexpr unsigned int
+        pack(const bool (&table)[attributeTypeSize][attributeTypeSize])
+        {
+            unsigned int bits = 0;
+            for (int i = 0; i < attributeTypeSize; ++i)
+            {
+                for (int j = 0; j < attributeTypeSize; ++j)
+                {
+                    bits |= static_cast<unsigned int>(table[i][j])
+                        << (i * attributeTypeSize + j);
+                }
+            }
+            return bits;
+        }
 
     public:
-        Attribute(const AttributeType& type)
+        constexpr Attribute(AttributeType type)
         : myType(type)
         { }
 
-        /*inline static void 
-        setComparator(const AttributeComparator* comparator); */
-
-        inline static void 
-        setCompatibilitiser(const AttributeCompatibilitiser* compatibilitiser);
-
-        inline static void 
-        setEqualizer(const AttributeEqualizer* equalizer);
+        static void
+        setRelations(const Relations& relations)
+        {
+            ourEqual = pack(relations.equal);
+            ourCompatible = pack(relations.compatible);
+        }
 
         bool
-        operator< (const Attribute& attribute) const
-        {
-            // In fact, for now I do not need to change comparision
-            // criteria. Therefore, I cut off this thing
-            //return ourAttributeComparator->compare(myType, attribute.myType); 
-            //VALGRIND_CHECK_VALUE_IS_DEFINED(myType);
-            //VALGRIND_CHECK_VALUE_IS_DEFINED(attribute.myType);
-            
-            if ((myType == step_now) && (attribute.myType == step_next))
-                return true;
-            else 
-                return false;
-        } 
-
-        bool 
         operator== (const Attribute& attribute) const
         {
-            return ourEqualizer->areEqual(attribute.myType, myType);
-        } 
+            return (ourEqual >> pair(myType, attribute.myType)) & 1u;
+        }
 
-        bool 
+        bool
         operator!= (const Attribute& attribute) const
         {
             return !operator==(attribute);
-        } 
+        }
 
-        const AttributeType&
+        constexpr AttributeType
         getType() const
         {
             return myType;
         }
 
-        friend inline bool
-                areCompatible(const Attribute& attribute1, const Attribute& attribute2);
+        friend bool
+        areCompatible(const Attribute& attribute1, const Attribute& attribute2)
+        {
+            return (ourCompatible >> pair(attribute1.myType, attribute2.myType)) & 1u;
+        }
     };
 
     //input/output:
-    extern std::ostream& 
+    extern std::ostream&
     operator<< (std::ostream&, const Attribute&);
 
-    inline bool
-    areCompatible(const Attribute& attribute1, const Attribute& attribute2) 
+    // constants declarations
+    inline constexpr Attribute initial_attr(Attribute::initial);
+    inline constexpr Attribute universal_attr(Attribute::universal);
+    inline constexpr Attribute step_now_attr(Attribute::step_now);
+    inline constexpr Attribute step_next_attr(Attribute::step_next);
+    inline constexpr Attribute default_attr = initial_attr;
+
+    // normal operation
+    // In normal operation universal and step_now are not distinguishable
+    //
+    inline constexpr Attribute::Relations normalRelations =
     {
-        return Attribute::ourCompatibilitiser->areCompatibleTypes(attribute1.getType(), attribute2.getType());
-    }
+        {
+        //   initial universal step_now  step_next
+            {true   , false   , false   , false   }, // initial
+            {false  , true    , true    , false   }, // universal
+            {false  , true    , true    , false   }, // step_now
+            {false  , false   , false   , true    }  // step_next
+        },
+        {
+            {true   , true    , true    , false   }, // initial
+            {true   , true    , true    , true    }, // universal
+            {true   , true    , true    , true    }, // step_now
+            {false  , true    , true    , true    }  // step_next
+        }
+    };
+
+    // loop-search operation
+    // in loop-search mode, there IS destinction between universal and
+    // step_now
+    inline constexpr Attribute::Relations loopSearchRelations =
+    {
+        {
+        //   initial universal step_now  step_next
+            {true   , false   , false   , false   }, // initial
+            {false  , true    , false   , false   }, // universal
+            {false  , false   , true    , false   }, // step_now
+            {false  , false   , false   , true    }  // step_next
+        },
+        {
+            {false  , false   , false   , false   }, // initial
+            {false  , true    , false   , true    }, // universal
+            {false  , false   , false   , false   }, // step_now
+            {false  , true    , false   , true    }  // step_next
+        }
+    };
 
     // when we resolve clauses, we recompute attributes of the result..
     // AttributeTransformer models unification
     class AttributeTransformer
     {
-    public:
-        class TransformerState
-        {
-        public:
-            virtual const Attribute&
-            transform(const Attribute&) = 0;
-            virtual ~TransformerState() {} // suppress warnings
-        };
-    private: 
-        TransformerState* myState;
+    private:
+        // the new type for each type of a literal
+        Attribute::AttributeType myTypes[Attribute::attributeTypeSize];
+
     public:
         // Constructor.
-        // The first argument is the Attribute of a clause to 
-        // be transformed, the second is the Attribute that determines
-        // how to transform. Thus, it may be not commutative!
-        AttributeTransformer(const Attribute&, const Attribute&);
-        const Attribute& operator() (const Attribute& attribute)
+        // The first argument is the Attribute of (the literal resolved
+        // upon of) a clause to be transformed, the second is the
+        // Attribute that determines how to transform. Thus, it may be
+        // not commutative! The two must be compatible in normal mode.
+        AttributeTransformer(const Attribute& own, const Attribute& other)
         {
-            return myState->transform(attribute.getType());        
+            const bool next = (own.getType() == Attribute::step_next)
+                || (other.getType() == Attribute::step_next);
+            const bool initial = (own.getType() == Attribute::initial)
+                || (other.getType() == Attribute::initial);
+            Assert(!(next && initial), "AttributeTransformer: 0 and s(X)");
+            if (next)
+            {
+                // X -> s(X) for a universal clause (all its literals are
+                // step_now if own is); nothing changes in a step clause
+                myTypes[Attribute::initial] = Attribute::initial; // not used
+                myTypes[Attribute::universal] = Attribute::step_next;
+                myTypes[Attribute::step_now] =
+                    (own.getType() == Attribute::step_now)
+                    ? Attribute::step_next : Attribute::step_now;
+                myTypes[Attribute::step_next] = Attribute::step_next;
+            }
+            else
+            {
+                // X -> 0 if one of the clauses is initial, otherwise both
+                // are universal
+                for (Attribute::AttributeType& type : myTypes)
+                {
+                    type = initial ? Attribute::initial : Attribute::universal;
+                }
+            }
+        }
+
+        Attribute
+        operator() (const Attribute& attribute) const
+        {
+            return Attribute(myTypes[attribute.getType()]);
         }
     };
-
-    // constants declarations
-    extern const Attribute initial_attr   ;
-    extern const Attribute universal_attr ;
-    extern const Attribute step_now_attr  ;
-    extern const Attribute step_next_attr ;
-    extern const Attribute& default_attr  ;
-
-    //extern const Attribute::AttributeComparator normalComparator;
-    extern const Attribute::AttributeCompatibilitiser normalCompatibilitiser;
-    extern const Attribute::AttributeEqualizer normalEqualizer;
-
-    //extern const Attribute::AttributeComparator loopSearchComparator;
-    extern const Attribute::AttributeCompatibilitiser loopSearchCompatibilitiser;
-    extern const Attribute::AttributeEqualizer loopSearchEqualizer;
-
-    /*inline void 
-    Attribute::setComparator(const Attribute::AttributeComparator 
-            *comparator = &normalComparator)
-    {
-        ourAttributeComparator = comparator;
-    }*/
-
-    inline void 
-    Attribute::setCompatibilitiser(
-            const Attribute::AttributeCompatibilitiser 
-            *compatibilitiser = &normalCompatibilitiser)
-    {
-        ourCompatibilitiser=compatibilitiser;
-    }
-
-    inline void 
-    Attribute::setEqualizer(
-            const Attribute::AttributeEqualizer 
-            *equalizer = &normalEqualizer)
-    {
-        ourEqualizer=equalizer;
-    }
 } // namespace PropositionalProver
 #endif // __ATTRIBUTE_H__

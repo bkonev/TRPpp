@@ -291,7 +291,7 @@ A literal is a proposition `p` or its negation `not p` (also `not(p)`). A
 proposition is a word of letters, digits and `_` that starts with a letter
 or `_`, other than `and`, `or`, `not`, `always`, `sometime`, `next` and
 `order`. Comments run from `;`, `%` or `#` to the end of the line. The
-file may start with `order([p, q, ...]).`, an ordering of the propositions
+file may start with `order(p, q, ...).`, an ordering of the propositions
 (as does the file given by `-o`).
 
 TRP++ used to reject `_` in names and comments in SNF files; it accepts

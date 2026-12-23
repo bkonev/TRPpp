@@ -29,14 +29,9 @@
 #define __MISC_SCALAR_H__ 
 #include <cstdint>
 #include <string>
-// These definitions are for Linux on Intel.
-using uint8 = std::uint8_t;
-using uint16 = std::uint16_t;
-using uint32 = std::uint32_t;
 
-using arity_t = uint8;    // Arity of functional/predicate symbols
-using symid_t = uint32;    // Identifier of functional/predicate symbol
-using clauseid_t = uint32;    // Clause id
-using varid_t = uint32;    // Identifier of object variable/unknown for term 
+using symid_t = std::uint32_t;    // Identifier of a proposition
+// Clause id. 64 bits: a run of a few hours makes more than 2^32 clauses
+using clauseid_t = std::uint64_t;
 using name_t = std::string; // name of identifiers
 #endif /* __MISC_SCALAR_H__ */ 

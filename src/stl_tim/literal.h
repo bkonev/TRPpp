@@ -31,54 +31,78 @@
 #ifndef __LITERAL_H__
 #define __LITERAL_H__
 
-#include <functional>
+#include <cstdint>
 #include <iostream>
 #include "attribute.h"
 #include "proposition.h"
+#include "misc/assert.h"
 namespace PropositionalProver
 {
+    // A literal is one 32-bit word. From the top:
+    //   1 bit    is the attribute step_next?
+    //   28 bits  the proposition
+    //   1 bit    the sign, 0 for a positive literal
+    //   2 bits   the attribute
+    // Clauses are arrays of these, so three times as many fit into a cache
+    // line as with a member for each part, and both orders of literals are
+    // orders of integers: step_next is greater than any other attribute,
+    // which is repeated in the top bit for this reason.
     class Literal
     {
     private:
-        Proposition myProposition;
-        bool mySign;
-        Attribute myAttribute;
+        std::uint32_t myCode;
+
+        static constexpr std::uint32_t nextBit = std::uint32_t(1) << 31;
+        static constexpr std::uint32_t signBit = 4;
+        static constexpr std::uint32_t attributeMask = 3;
+        static constexpr int propositionShift = 3;
+
+        static constexpr std::uint32_t
+        encode(Attribute attribute)
+        {
+            return static_cast<std::uint32_t>(attribute.getType())
+                | ((attribute.getType() == Attribute::step_next) ? nextBit : 0);
+        }
 
     public:
-        Literal (const Proposition& proposition = Proposition(""),
+        Literal (const Proposition& proposition = Proposition(symid_t(0)),
                  const bool sign = true, 
                  const Attribute& attribute = default_attr) 
-        : myProposition(proposition), mySign(sign), myAttribute(attribute)
-        { }
+        : myCode((proposition.getId() << propositionShift)
+                | (sign ? 0 : signBit) | encode(attribute))
+        {
+            Assert(proposition.getId() < (nextBit >> propositionShift),
+                    "Literal: too many propositions");
+        }
 
         void negate()
         {
-            mySign = !mySign;
+            myCode ^= signBit;
         }
 
         // requesting internals
-        const Proposition& 
+        Proposition
         getProposition() const
         {
-            return myProposition;
+            return Proposition(symid_t((myCode & ~nextBit) >> propositionShift));
         }
 
-        const Attribute& 
+        Attribute
         getAttribute() const
         {
-            return myAttribute;
+            return Attribute(static_cast<Attribute::AttributeType>(myCode & attributeMask));
         }
 
         void 
         setAttribute(const Attribute& attribute)
         {
-            myAttribute = attribute;
+            myCode = (myCode & ~(nextBit | attributeMask)) | encode(attribute);
         }
 
         bool 
         getSign() const
         {
-            return mySign;
+            return !(myCode & signBit);
         }
 
         bool 
@@ -87,74 +111,99 @@ namespace PropositionalProver
             return getSign();
         }
 
-        bool 
-        isNegative() const
+        // The proposition and the sign without the attribute, in the order
+        // of the indexes (index_key_comparator): by proposition, a
+        // positive literal before the negative one
+        std::uint32_t
+        getKey() const
         {
-            return !getSign();
+            return (myCode & ~nextBit) >> 2;
+        }
+
+        // The attribute, as far as it matters for the order (is it
+        // step_next?), and then the proposition, without the sign: the
+        // literals of a clause are sorted by this, from the greatest
+        std::uint32_t
+        getOrder() const
+        {
+            return myCode >> propositionShift;
         }
         
         bool 
         operator== (const Literal& literal) const
         {
-            return ((this->myProposition == literal.myProposition) && 
-                    (this->mySign == literal.mySign) && 
-                    (myAttribute == literal.myAttribute));
+            // equal words are equal literals in every mode
+            return (myCode == literal.myCode)
+                || ((getKey() == literal.getKey())
+                    && (getAttribute() == literal.getAttribute()));
         }
 
+        // note that sign does not participate in the order definition!
         bool
         operator< (const Literal& literal) const
         {
-            if (literal.myAttribute < myAttribute) 
-            { 
-                return false;
-            } 
-            else 
-                if (myAttribute < literal.myAttribute) 
-                { 
-                    return true;
-                } 
-                else 
-                {
-                    return (myProposition < literal.myProposition);
-                }
+            return getOrder() < literal.getOrder();
+        }
+
+        // An order that tells a literal from its negation, for literals
+        // with one attribute: equal ones are neighbours after sorting
+        static bool
+        byKey(const Literal& left, const Literal& right)
+        {
+            return left.getKey() < right.getKey();
         }
 
         // strict weak ordering to be used in std::sort of
-        // SortedLiteralList::maintainStructure.
-        struct greater_literal: public std::greater<Literal>
+        // SortedLiteralList
+        struct greater_literal
         {
-          bool
+            bool
             operator()(Literal const & left, Literal const & right) const
-          {
-            if (right.myAttribute < left.myAttribute) {
-              return true;
-            } else if (left.myAttribute < right.myAttribute) {
-              return false;
-            } else {
-              return (right.myProposition < left.myProposition);
+            {
+                return right < left;
             }
-          }
         };
 
         std::ostream& 
         dump(std::ostream& os) const
         {
-            os << "( " << (mySign ? "+" : "-") ;
-            myProposition.dump(os);
-            os << " : " << myAttribute << " )";
+            os << "( " << (getSign() ? "+" : "-") ;
+            getProposition().dump(os);
+            os << " : " << getAttribute() << " )";
             return os;
         }
 
-        friend bool areComplementary(const Literal& l, const Literal& m);
+        // Changes the attributes of literals as an AttributeTransformer does
+        class Transformer
+        {
+        private:
+            std::uint32_t myCodes[Attribute::attributeTypeSize];
+        public:
+            explicit Transformer(const AttributeTransformer& transformer)
+            {
+                for (int type = 0; type < Attribute::attributeTypeSize; ++type)
+                {
+                    myCodes[type] = encode(transformer(Attribute(
+                                    static_cast<Attribute::AttributeType>(type))));
+                }
+            }
+
+            Literal
+            operator() (Literal literal) const
+            {
+                literal.myCode = (literal.myCode & ~(nextBit | attributeMask))
+                    | myCodes[literal.myCode & attributeMask];
+                return literal;
+            }
+        };
     }; //class Literal
 
     inline bool 
     areComplementary(const Literal& l, const Literal&m)
     {
-        return ((l.mySign == (!m.mySign)) 
-             && areCompatible(l.myAttribute, m.myAttribute) 
-             && (l.myProposition == m.myProposition));
+        return ((l.getSign() != m.getSign()) 
+             && areCompatible(l.getAttribute(), m.getAttribute()) 
+             && (l.getProposition() == m.getProposition()));
     }
-    // note that sign does not participate in the order definition!
 } // namespace PropositionalProver
 #endif // __LITERAL_H__

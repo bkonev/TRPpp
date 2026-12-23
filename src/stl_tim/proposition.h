@@ -35,10 +35,12 @@ namespace PropositionalProver
 {
    class Proposition: public GenericSymbol
    {
-   private:
    public: 
-       Proposition(name_t name)
+       Proposition(const name_t& name)
        : GenericSymbol(name)
+       {}
+       explicit Proposition(symid_t id) // the proposition with this id
+       : GenericSymbol(id)
        {}
        Proposition(const GenericSymbol& s)  //construct from a symbol
        : GenericSymbol(s)

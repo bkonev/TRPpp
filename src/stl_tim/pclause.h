@@ -29,22 +29,78 @@
 #define __PCLAUSE_H__
 
 #include "clause.h"
-#include <memory>
-#include <functional>
+#include <utility>
 
-// looks stupid, but i may use it in different places..
 namespace PropositionalProver
 {
-    typedef std::shared_ptr<Clause> PClause;
-
-    struct FastCmp
+    // The pointer that keeps a clause: the last one to go deletes it.
+    // Not std::shared_ptr, for three reasons: the count is in the clause,
+    // so there is no second block of memory and a pointer is one word; the
+    // count is an ordinary integer, while std::shared_ptr counts with atomic
+    // instructions as soon as the program is linked with threads; and it can
+    // be made again from a plain pointer.
+    //
+    // Clauses must therefore stay in one thread, the prover's. The other
+    // threads (the lasso search, --counting=thread) work on copies of the
+    // clause set as plain integers, made before they start.
+    class PClause
     {
-        bool
-        operator() (const PClause& pclause1, const PClause& pclause2)
+    private:
+        Clause* myClause;
+
+    public:
+        PClause()
+        : myClause(0)
+        { }
+
+        explicit PClause(Clause* clause)
+        : myClause(clause)
         {
-            // whatever order
-            return std::less<Clause*>()(pclause1.get(), pclause2.get());
+            if (myClause)
+            {
+                ++myClause->myReferences;
+            }
         }
+
+        PClause(const PClause& other)
+        : PClause(other.myClause)
+        { }
+
+        PClause(PClause&& other) noexcept
+        : myClause(std::exchange(other.myClause, nullptr))
+        { }
+
+        PClause&
+        operator= (PClause other) noexcept
+        {
+            std::swap(myClause, other.myClause);
+            return *this;
+        }
+
+        ~PClause()
+        {
+            if (myClause && (--myClause->myReferences == 0))
+            {
+                Clause::destroy(myClause);
+            }
+        }
+
+        Clause*
+        get() const { return myClause; }
+
+        Clause*
+        operator-> () const { return myClause; }
+
+        Clause&
+        operator* () const { return *myClause; }
+
+        explicit operator bool() const { return myClause != 0; }
+
+        bool
+        operator== (const PClause& other) const { return myClause == other.myClause; }
+
+        bool
+        operator!= (const PClause& other) const { return myClause != other.myClause; }
     };
 }
 

@@ -49,12 +49,12 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
-# Build flags aligned with the legacy Makefile.inc
+# Build flags
 set(CMAKE_C_FLAGS_DEBUG "-g -O0" CACHE STRING "" FORCE)
 set(CMAKE_CXX_FLAGS_DEBUG "-g -O0" CACHE STRING "" FORCE)
 
-set(CMAKE_C_FLAGS_RELEASE "-O3 -fomit-frame-pointer -funroll-loops -ffast-math -mtune=generic" CACHE STRING "" FORCE)
-set(CMAKE_CXX_FLAGS_RELEASE "-O3 -fomit-frame-pointer -funroll-loops -ffast-math -mtune=generic" CACHE STRING "" FORCE)
+set(CMAKE_C_FLAGS_RELEASE "-O3" CACHE STRING "" FORCE)
+set(CMAKE_CXX_FLAGS_RELEASE "-O3" CACHE STRING "" FORCE)
 
 set(CMAKE_C_FLAGS_PROFILE "-pg -g -O3" CACHE STRING "" FORCE)
 set(CMAKE_CXX_FLAGS_PROFILE "-pg -g -O3" CACHE STRING "" FORCE)
@@ -63,14 +63,6 @@ set(CMAKE_CXX_FLAGS_PROFILE "-pg -g -O3" CACHE STRING "" FORCE)
 find_package(BISON REQUIRED)
 find_package(FLEX REQUIRED)
 find_program(GENGETOPT gengetopt REQUIRED)
-# Only the header-only boost::object_pool is used, so old versions do: 1.75 is
-# what Rocky/RHEL 9 packages.
-# Prefer config packages if available; fall back to the module-based finder.
-set(TRP_BOOST_MIN_VERSION 1.75)
-find_package(Boost ${TRP_BOOST_MIN_VERSION} CONFIG QUIET)
-if(NOT Boost_FOUND)
-  find_package(Boost ${TRP_BOOST_MIN_VERSION} REQUIRED)
-endif()
 
 set(GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
 set(PARSER_DIR "${GEN_DIR}/builder/trp")
@@ -113,7 +105,7 @@ add_custom_command(
   COMMENT "Generating gengetopt sources"
 )
 
-# Core sources (match legacy Makefile subdirs; avoid experimental/unused code)
+# Core sources
 file(GLOB TRP_SOURCES CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/src/*.cc"
   "${CMAKE_SOURCE_DIR}/src/*.c"
@@ -123,10 +115,6 @@ file(GLOB TRP_SOURCES CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/src/prover/*.cc"
   "${CMAKE_SOURCE_DIR}/src/getopt/*.cc"
   "${CMAKE_SOURCE_DIR}/src/misc/*.cc"
-)
-
-list(REMOVE_ITEM TRP_SOURCES
-  "${CMAKE_SOURCE_DIR}/src/tools/realpath.c"
 )
 
 # Avoid compiling generated headers as sources.
@@ -186,8 +174,6 @@ target_include_directories(trp PRIVATE
   "${GEN_DIR}"
   "${GETOPT_DIR}"
 )
-# SYSTEM: do not report warnings in Boost's own headers.
-target_include_directories(trp SYSTEM PRIVATE ${Boost_INCLUDE_DIRS})
 
 if(APPLE)
   # Work around missing libc++ includes in some CLT setups if an SDK is defined.
@@ -250,10 +236,6 @@ target_compile_definitions(trp PRIVATE
   VERSION="${TRP_VERSION}"
   $<$<CONFIG:Debug>:DEBUG>
 )
-
-# Build the legacy realpath helper as a standalone tool (optional)
-add_executable(realpath_tool "${CMAKE_SOURCE_DIR}/src/tools/realpath.c")
-set_target_properties(realpath_tool PROPERTIES OUTPUT_NAME realpath)
 
 # Optionally strip Release builds
 option(TRP_STRIP_RELEASE "Strip Release binaries" ON)

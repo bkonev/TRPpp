@@ -28,13 +28,13 @@
 #ifndef __CLAUSESET_H__
 #define __CLAUSESET_H__
 
-#include <vector>
+#include <cstdint>
 #include <set>
+#include <vector>
 #include "misc/exception.h"
 #include "config.h"
 #include "modules.h"
 #include "misc/tracer.h"
-#include "keycomparator.h"
 #include "pclause.h"
 #include "infer.h"
 #include "timstat.h"
@@ -44,24 +44,20 @@
 namespace PropositionalProver
 {
     // since no clause is kept twice in the resolution index, I use
-    // that class as a base class for Active
+    // that class to iterate over Active
     class Active
     {
     public:
         typedef ResolutionIndex::const_iterator   const_iterator;
-        typedef ResolutionIndex::iterator         iterator;
-        typedef ResolutionIndex::value_type       value_type;
-        typedef ResolutionIndex::difference_type  difference_type;
         typedef ResolutionIndex::size_type        size_type;
-        typedef ResolutionIndex::reference        reference;
-        typedef ResolutionIndex::const_reference  const_reference;
-        typedef ResolutionIndex::pointer          pointer;
-    public:
         const_iterator 
         begin() const { return myResolutionIndex.begin(); }
 
         const_iterator
         end() const { return myResolutionIndex.end(); }
+
+        size_type
+        size() const { return myResolutionIndex.size(); }
 
         void
         push_back(const PClause& pclause);
@@ -85,22 +81,30 @@ namespace PropositionalProver
         void
         rollback();
 
+        // The step_now clauses (step clauses with an empty step_next
+        // part) added since startRecording() and still there, in the order
+        // of iteration. There must have been none before. Loop search asks
+        // for them after every iteration, and the recorded changes are much
+        // fewer than the clauses.
+        std::vector<PClause>
+        getAddedStepNow() const;
+
         // Returns true if some clauses from Active were subsumed
-        // ought to clause. If removed is given, the deleted clauses
+        // ought to clause. If deleted is given, the deleted clauses
         // are appended to it.
         bool
         backwardSubsumption(const PClause& clause, Statistics& stat,
-                std::vector<PClause>* removed = 0);
+                std::vector<PClause>* deleted = 0);
 
         // Returns the number of a clause from Active that subsumes the given 
         // clause or 0
-        unsigned int
-        forwardSubsumption(const PClause& clause) const;
+        clauseid_t
+        forwardSubsumption(const LiteralRange& clause) const;
 
         // Returns the number of a universal clause from Active that
         // contradicts the left-hand side of the given step clause or 0
-        unsigned int
-        contradictsLeftHandSide(const PClause& clause) const
+        clauseid_t
+        contradictsLeftHandSide(const LiteralRange& clause) const
         {
             return mySubsumptionIndex.universalSubsumesStepNow(clause);
         }
@@ -108,7 +112,7 @@ namespace PropositionalProver
         // Returns the number of a universal clause from Active all of
         // whose literals are in the given range, or 0 (see
         // SubsumptionIndex::universalSubsumesLiterals for the order)
-        unsigned int
+        clauseid_t
         universalSubsumesLiterals(Clause::const_iterator begin,
                 Clause::const_iterator end, PClause* found = 0) const
         {
@@ -118,30 +122,42 @@ namespace PropositionalProver
 
         // Returns the number of a universal clause from Active that
         // subsumes the given step clause by one of its parts or 0
-        unsigned int
-        universalSubsumes(const PClause& clause) const
+        clauseid_t
+        universalSubsumes(const LiteralRange& clause) const
         {
-            const unsigned int result = contradictsLeftHandSide(clause);
+            const clauseid_t result = contradictsLeftHandSide(clause);
             return result ? result
                 : mySubsumptionIndex.universalSubsumesStepNext(clause);
         }
 
-        std::pair< IndexCarier::const_iterator, 
-                   IndexCarier::const_iterator >
+        // The clauses with the leading literal not l (whatever attribute);
+        // there may be 0 pointers among them
+        const IndexCarier&
         getComplementary(Literal l)  const { return myResolutionIndex.getComplementary(l); }
 
+        bool
+        hasComplementary(Literal l) const { return myResolutionIndex.hasComplementary(l); }
 
         // assume that the clause c is not empty
-        // returns all resolvents of c and clauses in Active
+        // appends all resolvents of c and clauses in Active to result
         void
-        resolve(const PClause& c, std::list<PClause>& result) const;
+        resolve(const PClause& c, Resolvents& result) const;
 
         std::ostream& 
         dump(std::ostream& os) const;
     private:
+        // Takes a clause that is no longer in the subsumption index out of
+        // the resolution index
+        void
+        removed(const PClause& pclause, ResolutionIndex::size_type position);
+
+        // after removed()
+        void
+        closeGaps(const PClause& pclause);
+
         // data fields
         ResolutionIndex myResolutionIndex;
-        SubsumptionIndex mySubsumptionIndex;
+        SubsumptionIndex mySubsumptionIndex; // keeps the clauses alive
 
         struct Change
         {
@@ -169,28 +185,23 @@ namespace PropositionalProver
 #endif // DEBUG
     }; //class Active
 
-    // this is not really effective, but for now, let it be
-    
+    // The order in which passive clauses are selected: first the shortest;
+    // of those, by the leading literal (the proposition and its sign
+    // contribute, but not the attribute); of those, the oldest
     struct passiveClauseComparator
     {
         bool 
         operator() (const PClause& c1, const PClause& c2) const
         {
-            // only proposition and its sign contribute but not
-            // attribute!
-            return ((c1->getWeight() < c2->getWeight()) || 
-                    ((c1->getWeight() == c2->getWeight()) &&
-                    (cmp(c1->getLeadingLiteral(), c2->getLeadingLiteral()) || 
-                     ((c1->getLeadingLiteral().getProposition() == 
-                          c2->getLeadingLiteral().getProposition() ) && 
-                      (c1->getLeadingLiteral().getSign() == 
-                          c2->getLeadingLiteral().getSign()) &&
-                      (c1->getId() < c2->getId())))
-                    )
-                   );
+            if (c1->getWeight() != c2->getWeight())
+            {
+                return c1->getWeight() < c2->getWeight();
+            }
+            const bool empty = (c1->getWeight() == 0); // no leading literal
+            const std::uint32_t key1 = empty ? 0 : c1->getLeadingLiteral().getKey();
+            const std::uint32_t key2 = empty ? 0 : c2->getLeadingLiteral().getKey();
+            return (key1 != key2) ? (key1 < key2) : (c1->getId() < c2->getId());
         }
-    private:
-        static index_key_comparator cmp;
     };
 
     typedef std::set<PClause, passiveClauseComparator> PassiveBase;
@@ -198,21 +209,6 @@ namespace PropositionalProver
     class Passive: public PassiveBase
     {
     public:
-        typedef PassiveBase::iterator iterator;
-        typedef PassiveBase::const_iterator const_iterator;
-
-        const_iterator
-        begin() const { return const_iterator(PassiveBase::begin()); }
-
-        iterator
-        begin() { return iterator(PassiveBase::begin()); }
-
-        const_iterator
-        end() const { return const_iterator(PassiveBase::end()); }
-
-        iterator
-        end() { return iterator(PassiveBase::end()); }
-
         void 
         push_back(const PClause& pc);
     
@@ -226,19 +222,10 @@ namespace PropositionalProver
             mySubsumptionIndex.clear();
         }
 
-/*        std::pair< const_iterator, 
-                   const_iterator >
-        getStartingWith(const Literal& l)  const;*/
-
-        // Returns true if some clauses from Passive were subsumed 
-        // ought to clause
-        bool
-        backwardSubsumption(const PClause& clause, Statistics& stat);
-
         // Returns the number of a clause from Passive that subsumes the given 
         // clause or 0
-        unsigned int
-        forwardSubsumption(const PClause& clause) const;
+        clauseid_t
+        forwardSubsumption(const LiteralRange& clause) const;
 
         std::ostream& 
         dump(std::ostream& os) const;

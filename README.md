@@ -59,8 +59,6 @@ Required tools:
 - `bison` (2.3 or later; both the 2.3 shipped with macOS and 3.x work)
 - `flex`
 - `gengetopt`
-- Boost (>= 1.75, headers required; only `boost::pool` is used). CMake will try
-  config packages first and fall back to the built-in FindBoost module.
 - C/C++ compiler (AppleClang, GCC, or Clang) supporting `-std=c++23` (GCC 11+)
 
 Recommended:
@@ -70,7 +68,7 @@ Recommended:
 
 On Rocky Linux / RHEL 9 (`gengetopt` is in EPEL):
 ```sh
-sudo dnf install gcc-c++ cmake make bison flex gengetopt boost-devel
+sudo dnf install gcc-c++ cmake make bison flex gengetopt
 ```
 
 ### CaDiCaL

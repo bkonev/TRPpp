@@ -25,6 +25,8 @@
 /* *                                                        * */
 /* ********************************************************** */
 /**************************************************************/
+#include <algorithm>
+#include <functional>
 #include "clauseset.h"
 
 namespace PropositionalProver
@@ -32,8 +34,7 @@ namespace PropositionalProver
     void
     Active::push_back(const PClause& pclause) 
     {
-        myResolutionIndex.insert(pclause);
-        mySubsumptionIndex.insert(pclause); 
+        mySubsumptionIndex.insert(pclause, myResolutionIndex.insert(pclause)); 
         ++myVersion;
         if (myRecording)
         {
@@ -60,12 +61,13 @@ namespace PropositionalProver
             const Change& change = myChanges.back();
             if (change.added)
             {
+                // what was added later has been removed already
                 mySubsumptionIndex.remove(change.clause);
-                myResolutionIndex.remove(change.clause);
+                myResolutionIndex.removeLast(change.clause);
             }
             else
             {
-                mySubsumptionIndex.insert(change.clause);
+                mySubsumptionIndex.insert(change.clause, change.position);
                 myResolutionIndex.restore(change.clause, change.position);
             }
             myChanges.pop_back();
@@ -78,14 +80,67 @@ namespace PropositionalProver
 #endif // DEBUG
     }
 
+    std::vector<PClause>
+    Active::getAddedStepNow() const
+    {
+        Assert(myRecording, "Active: nothing was recorded");
+        const auto isStepNow = [](const PClause& clause)
+        {
+            return clause->getLeadingLiteral().getAttribute().getType()
+                == Attribute::step_now;
+        };
+        std::vector<PClause> result;
+        std::vector<const Clause*> removed;
+        for (const Change& change : myChanges)
+        {
+            if (!isStepNow(change.clause))
+            {
+                continue;
+            }
+            if (change.added)
+            {
+                result.push_back(change.clause);
+            }
+            else
+            {
+                removed.push_back(change.clause.get());
+            }
+        }
+        // a clause never enters the active set twice (see stl_tim.h)
+        std::sort(removed.begin(), removed.end(), std::less<const Clause*>());
+        result.erase(std::remove_if(result.begin(), result.end(),
+                    [&removed](const PClause& clause)
+                    {
+                        return std::binary_search(removed.begin(), removed.end(),
+                                clause.get(), std::less<const Clause*>());
+                    }), result.end());
+        // the lists of the resolution index grow at their ends
+        std::stable_sort(result.begin(), result.end(),
+                [](const PClause& c1, const PClause& c2)
+                {
+                    return c1->getLeadingLiteral().getKey()
+                        < c2->getLeadingLiteral().getKey();
+                });
+#ifdef DEBUG
+        std::vector<PClause> all = listClauses();
+        all.erase(std::remove_if(all.begin(), all.end(), std::not_fn(isStepNow)),
+                all.end());
+        Assert(all == result, "Active: the step_now clauses differ from the recorded ones");
+#endif // DEBUG
+        return result;
+    }
+
     void
     Active::remove(const PClause& pclause)
     {
-        mySubsumptionIndex.remove(pclause);
-        const ResolutionIndex::size_type position =
-            myResolutionIndex.remove(pclause);
-        Assert(position != ResolutionIndex::noPosition,
-                "Active: removing a clause that is not there");
+        removed(pclause, mySubsumptionIndex.remove(pclause));
+        closeGaps(pclause);
+    }
+
+    void
+    Active::removed(const PClause& pclause, ResolutionIndex::size_type position)
+    {
+        myResolutionIndex.remove(pclause, position);
         ++myVersion;
         if (myRecording)
         {
@@ -93,42 +148,50 @@ namespace PropositionalProver
         }
     }
 
+    void
+    Active::closeGaps(const PClause& pclause)
+    {
+        if (!myRecording) // else the recorded positions must stay valid
+        {
+            myResolutionIndex.closeGaps(pclause->getLeadingLiteral(),
+                    [this](const PClause& moved, ResolutionIndex::size_type position)
+                    {
+                        mySubsumptionIndex.setPosition(moved, position);
+                    });
+        }
+    }
+
     bool
     Active::backwardSubsumption(const PClause& clause, Statistics& stat,
-            std::vector<PClause>* removed)
+            std::vector<PClause>* deleted)
     {
-        std::pair<SubsumptionIndex::BackwardSubsumptionList::iterator,
-                  SubsumptionIndex::BackwardSubsumptionList::iterator>
-                      ipair = mySubsumptionIndex.backwardSubsumes(clause);
+        const SubsumptionIndex::BackwardSubsumptionList& subsumed =
+            mySubsumptionIndex.backwardSubsumes(clause);
 
-        if(ipair.first != ipair.second)                 
+        if(!subsumed.empty())
         {
                             TRACE(resolutionModule, {
                                 std::cerr << "Active clause(s)" ;
                                 std::cerr << std::endl;
                             });
-            for(SubsumptionIndex::BackwardSubsumptionList::iterator ii = ipair.first; ii != ipair.second; ++ii)
+            for(SubsumptionIndex::BackwardSubsumptionList::const_iterator ii = subsumed.begin(); ii != subsumed.end(); ++ii)
             {
                             TRACE(resolutionModule, {
-                                (*ii)->dump(std::cerr);
+                                ii->clause->dump(std::cerr);
                                 std::cerr << "." << std::endl;
                             });
-                const ResolutionIndex::size_type position =
-                    myResolutionIndex.remove(*ii);
-                Assert(position != ResolutionIndex::noPosition,
-                        "Active: the indexes differ");
-                ++myVersion;
-                if (myRecording)
+                removed(ii->clause, ii->position);
+                if (deleted)
                 {
-                    myChanges.push_back(Change{*ii, false, position});
-                }
-                if (removed)
-                {
-                    removed->push_back(*ii);
+                    deleted->push_back(ii->clause);
                 }
 #ifdef COLLECT_STAT
                 stat.addBackwardSubsumptions(1);
 #endif
+            }
+            for(SubsumptionIndex::BackwardSubsumptionList::const_iterator ii = subsumed.begin(); ii != subsumed.end(); ++ii)
+            {
+                closeGaps(ii->clause);
             }
                             TRACE(resolutionModule, {
                                 std::cerr << "are backward subsumed because of";
@@ -141,46 +204,22 @@ namespace PropositionalProver
             return false;
     }
 
-    unsigned int
-    Active::forwardSubsumption(const PClause& clause) const
+    clauseid_t
+    Active::forwardSubsumption(const LiteralRange& clause) const
     {
-        if(!clause->size())
+        if(!clause.size())
             return 0; // it would be pitty to subsume the empty clause :-)
-        unsigned int result = mySubsumptionIndex.forwardSubsumes(clause);
+        clauseid_t result = mySubsumptionIndex.forwardSubsumes(clause);
 
                             TRACE(resolutionModule, {
                                 if(result)
                                 {
                                     std::cerr << "clause " ;
-                                    clause->dump(std::cerr);
+                                    clause.dump(std::cerr);
                                     std::cerr << " is subsumed by active clause "<< result <<std::endl;
                                 }
                             });
         return result;
-//std::cerr << "forwardSubsumption: clause = ";
-//clause->dump(std::cerr);
-//std::cerr << std::endl;
-//std::cerr << "new test says..." << (mySubsumptionIndex.forwardSubsumes(clause)?
-/*
-std::cerr  << (mySubsumptionIndex.forwardSubsumes(clause)?
-        "Subsumed":"Not") << std::endl;
-        Clause::const_iterator ciend = clause->end();
-        for(Clause::const_iterator ci = clause->begin(); 
-                ci != ciend; ++ci)
-        {
-            std::pair<IndexCarier::const_iterator,
-                      IndexCarier::const_iterator> 
-                          candidates = this->getStartingWith(*ci);
-            if(rangeSubsumes(candidates.first, 
-                        candidates.second, clause))
-            {
-std::cout << "Subsumed" << std::endl;
-                return true;
-            }
-        }
-std::cout << "Not" << std::endl;
-        return false;
-        */
     }
 
     std::ostream& 
@@ -207,28 +246,23 @@ TRACE(indexModule, {
 
     // assume that the clause c is not empty
     void
-    Active::resolve(const PClause& c, std::list<PClause>& result) const
+    Active::resolve(const PClause& c, Resolvents& result) const
     {
-        Clause* rc; //result clause
-        Literal leading = c->getLeadingLiteral();
-        std::pair< IndexCarier::const_iterator, 
-                   IndexCarier::const_iterator >
-            candidates = this->getComplementary(leading);
+        const Literal leading = c->getLeadingLiteral();
+        const IndexCarier& candidates = this->getComplementary(leading);
 TRACE(resolutionModule, {
   std::cerr << "resolve called with" << std::endl;
   std::cerr << "Active (suppressed)";
-  //this->dump(std::cerr);
   std::cerr << std::endl;
   c->dump(std::cerr);
   std::cerr << std::endl << "candidates are:";
-  for (IndexCarier::const_iterator __p=candidates.first; 
-          __p!=candidates.second; ++__p)
-      (*__p)->dump(std::cerr);
+  for (const Clause* p : candidates)
+      if (p) p->dump(std::cerr);
   std::cerr << std::endl;
 });
         // Shortcut. If some partner p = ~l v D has every literal of D in
         // c = C v l, the resolvent of c and p is C. If C subsumes c (by
-        // clauseSubsumes, which in loop search does not let a clause of
+        // subsumes, which in loop search does not let a clause of
         // now literals subsume one with next literals), every other
         // resolvent of c, C v D', is subsumed by C too: resolution leaves
         // the attributes of c's literals as they are when c is an initial
@@ -239,57 +273,48 @@ TRACE(resolutionModule, {
         const Attribute::AttributeType leadingType = leading.getAttribute().getType();
         if (leadingType == Attribute::initial || leadingType == Attribute::step_next)
         {
-            for (IndexCarier::const_iterator p = candidates.first;
-                    p != candidates.second;
-                    ++p)
+            for (const Clause* p : candidates)
             {
-                if (((*p)->size() > c->size()) || !resolventIsRestOf(*p, c))
+                if (!p || (p->size() > c->size()) || !resolventIsRestOf(*p, *c))
                 {
                     continue;
                 }
-                rc = resolveMaximals(*p, c);
-                if (!rc)
+                if (!result.add(*p, *c))
                 {
                     continue;
                 }
-                PClause prc(rc);
-                if (!clauseSubsumes(prc, c))
+                if (!subsumes(result[result.size() - 1], *c))
                 {
                     // any other such partner gives the same clause C
+                    result.removeLast();
                     break;
                 }
 #ifdef DEBUG
-                for (IndexCarier::const_iterator q = candidates.first;
-                        q != candidates.second;
-                        ++q)
+                for (const Clause* q : candidates)
                 {
-                    Clause* other = resolveMaximals(*q, c);
-                    if (other)
+                    std::vector<Literal> other(c->size() + (q ? q->size() : 0));
+                    const Literal* const end =
+                        q ? resolveMaximals(*q, *c, other.data()) : 0;
+                    if (end)
                     {
-                        PClause pother(other);
-                        Assert(clauseSubsumesOrEqual(prc, pother),
+                        Assert(subsumes(result[result.size() - 1],
+                                    LiteralRange(other.data(), end)),
                                 "Active::resolve: a resolvent is not subsumed by the shortcut resolvent");
                     }
                 }
 #endif // DEBUG
-                result.push_back(prc);
                 return;
             }
         }
-        for (IndexCarier::const_iterator p = candidates.first;
-                p != candidates.second;
-                ++p)
+        for (const Clause* p : candidates)
         {
-            rc = resolveMaximals(*p, c);
-            if(rc)
+            if(p && result.add(*p, *c))
             {
-                PClause prc(rc);
 TRACE(resolutionModule, {
   std::cerr << "binary resolveMaximals produced:";
-  prc->dump(std::cerr);
+  result[result.size() - 1].dump(std::cerr);
   std::cerr << std::endl;
 });
-                result.push_back(prc);
             }
         }
     } //resolve
@@ -311,55 +336,18 @@ TRACE(resolutionModule, {
         return c;
     }
 
-    bool
-    Passive::backwardSubsumption(const PClause& clause, Statistics& stat) 
+    clauseid_t
+    Passive::forwardSubsumption(const LiteralRange& clause) const
     {
-        std::pair<SubsumptionIndex::BackwardSubsumptionList::iterator,
-                  SubsumptionIndex::BackwardSubsumptionList::iterator>
-                      ipair = mySubsumptionIndex.backwardSubsumes(clause);
-
-        if(ipair.first != ipair.second)                 
-        {
-                            TRACE(resolutionModule, {
-                                std::cerr << "Passive clause(s)" ;
-                                std::cerr << std::endl;
-                            });
-            for(SubsumptionIndex::BackwardSubsumptionList::iterator ii = ipair.first; ii != ipair.second; ++ii)
-            {
-                            TRACE(resolutionModule, {
-                                (*ii)->dump(std::cerr);
-                                std::cerr << "." << std::endl;
-                            });
-
-                PassiveBase::erase(*ii);
-                
-#ifdef COLLECT_STAT
-                stat.addBackwardSubsumptions(1);
-#endif
-            }
-                            TRACE(resolutionModule, {
-                                std::cerr << "are backward subsumed because of";
-                                clause->dump(std::cerr);
-                                std::cerr << std::endl;
-                            });
-            return true;
-        }
-        else 
-            return false;
-    }
-
-    unsigned int
-    Passive::forwardSubsumption(const PClause& clause) const
-    {
-        if(!clause->size())
+        if(!clause.size())
             return 0; // it would be pitty to subsume the empty clause :-)
-        unsigned int result = mySubsumptionIndex.forwardSubsumes(clause);
+        clauseid_t result = mySubsumptionIndex.forwardSubsumes(clause);
 
                             TRACE(resolutionModule, {
                                 if(result)
                                 {
                                     std::cerr << "clause " ;
-                                    clause->dump(std::cerr);
+                                    clause.dump(std::cerr);
                                     std::cerr << " is subsumed by passive clause "  << result << std::endl;
                                 }
                             });
@@ -385,6 +373,4 @@ TRACE(indexModule, {
         return os;
     }
     
-    index_key_comparator passiveClauseComparator::cmp;
-
 } // namespace PropositionalProver

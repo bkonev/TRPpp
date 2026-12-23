@@ -27,6 +27,7 @@
 #include <sstream>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include <cadical.hpp>
 #include "misc/memoryguard.h"
@@ -150,6 +151,7 @@ namespace TemporalProver
     public:
         typedef typename ClauseSet::Literal Literal;
         typedef typename ClauseSet::Proposition Proposition;
+        typedef typename ClauseSet::Provenance Provenance;
 
         // An eventuality literal l with its waiting literal w_l
         typedef std::pair<Literal, Literal> Waiting;
@@ -371,7 +373,7 @@ namespace TemporalProver
                 c.kind = InputClause::step;
             // a step clause with an empty next part is universal, and so is
             // the empty clause (which ends the search before this rule)
-            myClauses.push_back(c);
+            myClauses.push_back(std::move(c));
         }
     }
 
@@ -1395,11 +1397,13 @@ namespace TemporalProver
                     first = false;
                 }
                 info << ")";
+                const clauseid_t note = Provenance::addNote(info.str());
                 for (const Cube& cube : blocked)
                 {
                     typename ClauseSet::LiteralList clause;
                     for (PLit p : cube) clause.push_back(toLiteral(-p));
-                    result.push_back(ClauseSet::make_uclause(clause, info.str()));
+                    result.push_back(ClauseSet::make_uclause(clause,
+                                Provenance(Provenance::note, note, result.size())));
                     if (!pendingProved.count(cube)) ++myStats.unitClauses;
                     else if (cube.size() == 1) ++myStats.literalConcluded;
                     else ++myStats.pendingConcluded;

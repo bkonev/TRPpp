@@ -54,13 +54,6 @@
 #include "misc/tracer.h"
 #include "misc/exception.h"
 
-/*
-#ifdef DEBUG
-#define BOOST_INCLUDE_MAIN 
-#include <boost/test/test_tools.hpp>
-#endif // DEBUG
-*/
-
 
 using namespace TRIMs;
 using namespace Parsers;
@@ -91,16 +84,7 @@ timeLimitWhileReading(int)
     _exit(3);
 }
 
-// I use this function instead of main since I emply boost's mechanism
-// to catch "uncought" exceptions. If something bad happens, and I do
-// not catch this, hopefully, boost will do. This usually gives more
-// information than just "segmentation fault" of "abort"
-
-//#ifdef DEBUG
-//int test_main(int argc, char **argv)
-//#else
 int main(int argc, char **argv)
-//#endif
 {
     Timer timer;
 
@@ -195,6 +179,7 @@ int main(int argc, char **argv)
         {
             //get the set of clauses
         ClauseSet clauseSet = parser.getClauseSet();
+        parserOwner.reset(); // what was read is not needed any more
         // construct the prover object (for convinience, first, I 
         // give a name to the type
         using Prover = TemporalProver::Prover<ClauseSet,
@@ -358,6 +343,11 @@ int main(int argc, char **argv)
         // a wrong option, an input error or (debug) a failed assertion:
         // there is no answer, so say so in the exit status too
         std::cerr << e.module() << ": " << e.what() << std::endl;
+        return 1;
+    }
+    catch (const std::bad_alloc&)
+    {
+        std::cerr << "Out of memory" << std::endl;
         return 1;
     }
     // basically, we never reach this point, 

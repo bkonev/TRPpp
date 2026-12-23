@@ -29,9 +29,8 @@
 
 namespace PropositionalProver
 {
-    symid_t GenericSymbol::id_unused = GenericSymbol::init_unused;
-    std::map<name_t,symid_t> GenericSymbol::name2id;
-    std::map<symid_t,name_t> GenericSymbol::id2name;
+    GenericSymbol::name2id_t GenericSymbol::name2id;
+    GenericSymbol::id2name_t GenericSymbol::id2name(1);
     std::ostream& operator<< (std::ostream& os, GenericSymbol symbol)
     {
         return os << symbol.getName();

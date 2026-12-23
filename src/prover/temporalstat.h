@@ -81,22 +81,6 @@ namespace TemporalProver
             return myNumberOfNonredundandLoopSearches;
         }
 
-        TemporalStatistics&
-        operator+= (const TemporalStatistics& stat)
-        {
-            myNumberOfLoopSearches += stat.getNumberOfLoopSearches();
-            myNumberOfSuccessfulLoopSearches += stat.getNumberOfSuccessfulLoopSearches();
-            myNumberOfNonredundandLoopSearches += stat.getNumberOfNonredundandLoopSearches();
-            return *this;
-        }
-
-        TemporalStatistics
-        operator+ (const TemporalStatistics& stat)
-        {
-            TemporalStatistics r = stat;
-            return r+=*this;
-        }
-
     };
 } // namespace TemporalProver
 std::ostream&

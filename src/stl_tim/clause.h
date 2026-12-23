@@ -27,52 +27,110 @@
 /**************************************************************/
 #ifndef __CLAUSE_H
 #define __CLAUSE_H
-#include <iostream>
 #include <algorithm>
+#include <cstdint>
+#include <iostream>
+#include <memory>
+#include <new>
+#include <string>
 #include <vector>
 #include "literal.h"
 #include "literallist.h"
-#include "symbol.h"
+#include "provenance.h"
 #include "config.h"
-#include <boost/pool/pool.hpp>
 #include "misc/assert.h"
 
 
 namespace PropositionalProver
 {
-    typedef std::vector< Literal > ClauseBase;
-    class Clause: public ClauseBase
+    class PClause; // the pointer to a clause, see pclause.h
+
+    // A clause is one block of memory: the members below and, right after
+    // them, its literals. Clauses are only made by make() and only held
+    // through PClause, which counts the references in the clause itself.
+    class Clause
     {
     private:
-        // some other info to add
+        std::uint32_t myReferences = 0; // see PClause
+        std::uint32_t mySize;
         clauseid_t myId;
-        std::string myInfo; //
-        static clauseid_t id_unused;            // First currently not used id  
-        static const clauseid_t id_none = 0;    // Non-existent symbol    
-        static const clauseid_t init_unused = 1;// First not used id on startup 
-        static const clauseid_t id_last = static_cast<clauseid_t>(-1); // Max possible id
-        static clauseid_t get_unused_id()
+        Provenance myProvenance;
+        // the clauses used for forward subsumption resolution, in order
+        // (only with --FSR, and only if there are any)
+        std::unique_ptr<std::vector<clauseid_t>> myReductions;
+
+        static inline clauseid_t id_unused = 1; // First currently not used id
+                                                // (0: no clause)
+
+        template<typename Iterator>
+        Clause(Iterator first, std::size_t size, const Provenance& provenance)
+        : mySize(static_cast<std::uint32_t>(size)), myId(id_unused++),
+          myProvenance(provenance)
         {
-            Assert(id_unused != id_last, "maximum symbol id reached");
-            return id_unused++;
+            std::uninitialized_copy_n(first, size, begin());
         }
 
-        // Not boost::object_pool: its free() keeps the list of free chunks
-        // sorted, so every deletion takes time linear in their number.
-        typedef boost::pool<> ClausePool;
-        static ClausePool ourPool;
+        ~Clause() = default;
+
+        friend class PClause;
+
+        static void
+        destroy(Clause* clause)
+        {
+            clause->~Clause();
+            ::operator delete(clause);
+        }
     public:
-        typedef ClauseBase::iterator iterator;
-        typedef ClauseBase::const_iterator const_iterator;
-        //constructor
-        Clause(const SortedLiteralList& sortedLiteralList, 
-                const std::string& info=std::string(""))
-        : ClauseBase(sortedLiteralList.begin(),sortedLiteralList.end()), 
-          myId(get_unused_id()), myInfo(info) 
-        { }
+        typedef Literal* iterator;
+        typedef const Literal* const_iterator;
+
+        Clause(const Clause&) = delete;
+        Clause& operator= (const Clause&) = delete;
+
+        // The literals must be in order (see SortedLiteralList)
+        template<typename Iterator>
+        static Clause*
+        make(Iterator first, Iterator last, const Provenance& provenance = Provenance())
+        {
+            const std::size_t size = last - first;
+            void* memory = ::operator new(sizeof(Clause) + size * sizeof(Literal));
+            return new (memory) Clause(first, size, provenance);
+        }
+
+        static Clause*
+        make(const SortedLiteralList& literals, const Provenance& provenance = Provenance())
+        {
+            return make(literals.begin(), literals.end(), provenance);
+        }
+
+        iterator
+        begin() { return reinterpret_cast<Literal*>(this + 1); }
+
+        const_iterator
+        begin() const { return reinterpret_cast<const Literal*>(this + 1); }
+
+        iterator
+        end() { return begin() + mySize; }
+
+        const_iterator
+        end() const { return begin() + mySize; }
+
+        std::size_t
+        size() const { return mySize; }
+
+        operator LiteralRange() const { return LiteralRange(begin(), end()); }
+
+        // Removes one literal; returns the iterator to the one after it
+        iterator
+        erase(iterator position)
+        {
+            std::copy(position + 1, end(), position);
+            --mySize;
+            return position;
+        }
 
         //needed for effective select
-        int 
+        std::size_t
         getWeight() const
         {
             return size();
@@ -82,24 +140,53 @@ namespace PropositionalProver
         const Literal&
         getLeadingLiteral() const
         {
-            return front();
+            return *begin();
         }
 
-        const clauseid_t& 
+        clauseid_t
         getId() const
         {
             return this->myId;
         }
-        const std::string&
-        getInfo() const
+
+        const Provenance&
+        getProvenance() const
         {
-            return this->myInfo;
+            return myProvenance;
         }
 
+        // The clause has been shortened by forward subsumption resolution
+        // with the clause of this id
         void
-        addInfo(const std::string& info) 
+        addReduction(clauseid_t id)
         {
-            myInfo += info;
+            if (!myReductions)
+            {
+                myReductions.reset(new std::vector<clauseid_t>());
+            }
+            myReductions->push_back(id);
+        }
+
+        // 0 if there were none
+        const std::vector<clauseid_t>*
+        getReductions() const
+        {
+            return myReductions.get();
+        }
+
+        // where the clause comes from, as text
+        std::string
+        getInfo() const
+        {
+            std::string info = myProvenance.text();
+            if (myReductions)
+            {
+                for (const clauseid_t id : *myReductions)
+                {
+                    info += "+FSR(" + std::to_string(id) + ")";
+                }
+            }
+            return info;
         }
         // Returns true if the clause is correct (does not have any
         // contrary literals)
@@ -139,7 +226,7 @@ namespace PropositionalProver
         std::ostream& dump(std::ostream& os) const
         {
             typedef const_iterator CI;
-            os << " {" << myId << ": " << myInfo;
+            os << " {" << myId << ": " << getInfo();
             for (CI p = this->begin(); p != this->end(); ++p)
             {
                 p->dump(os);
@@ -147,21 +234,9 @@ namespace PropositionalProver
             os << "} ";
             return os;
         }
-
-        // memory management (in chunks)
-        void*
-        operator new(size_t)
-        {
-            return ourPool.malloc();
-        }
-
-        void
-        operator delete(void* p, size_t)
-        {
-            ourPool.free(p);
-        }
-
     };
+    static_assert(alignof(Clause) >= alignof(Literal),
+            "the literals of a clause follow it");
 } //namespace PropositionalProver
 
 #endif // __CLAUSE_H

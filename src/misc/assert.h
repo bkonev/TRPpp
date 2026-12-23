@@ -51,18 +51,9 @@ namespace Exceptions {
     
 } // namespace Exceptions
 
-/*
-inline void func_Assert(std::string file, int line, 
-                        bool cond, std::string comment = "...")
-{
-    if (!(cond)) throw Exceptions::AssertionFailed(comment, file, line);
-}
-*/
-
 // Assert --
 //      assert condition. 
 #ifdef DEBUG
-//#define Assert(cond,comment) func_Assert(__FILE__, __LINE__, cond, comment)
 #define Assert(cond,comment) \
    (static_cast<void> (cond ? 0 : throw Exceptions::AssertionFailed(comment, __FILE__, __LINE__)))
 #else

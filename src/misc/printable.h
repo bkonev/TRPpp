@@ -65,21 +65,5 @@ class Printable {
         };
 };
      
-// Specialization of "printable" for pointers (to avoid pointer-to-pointer)
-template<class T>
-class Printable<T*> {
-    protected:
-        const T    *p;   // What will be printed 
-    public:
-        Printable(const T *t) : p(t) {};
-        virtual ~Printable() {};
-        virtual void print(std::ostream &os) const = 0;  // User-defined printing
-
-        inline friend std::ostream& operator << (std::ostream &os, const Printable<T> &p) {
-            p.print(os);
-            return os;
-        };
-};
-     
 
 #endif /* __MISC_PRINTABLE_H__ */ 

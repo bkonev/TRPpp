@@ -39,10 +39,7 @@ namespace PropositionalProver
         {
             // only proposition and its sign contribute but not
             // attribute!
-            return ((l.getProposition() < m.getProposition()) || 
-                    ( (l.getProposition() == m.getProposition()) && 
-                      l.isPositive() && 
-                      m.isNegative()));
+            return l.getKey() < m.getKey();
         }
     };
 }

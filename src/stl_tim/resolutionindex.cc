@@ -29,86 +29,85 @@
 
 namespace PropositionalProver
 {
-    void 
+    ResolutionIndex::size_type
     ResolutionIndex::insert(const PClause& __x)
     {
-        index[__x->getLeadingLiteral()].push_back(__x);
+        const std::size_t key = __x->getLeadingLiteral().getKey();
+        if (key >= index.size())
+        {
+            index.resize(key + 1);
+        }
+        index[key].clauses.push_back(__x.get());
+        ++mySize;
+        return index[key].clauses.size() - 1;
     }
 
-    ResolutionIndex::size_type
-    ResolutionIndex::remove(const PClause& __x)
+    void
+    ResolutionIndex::remove(const PClause& __x, size_type position)
     {
-        index_t::iterator pos = 
-            index.find((__x)->getLeadingLiteral());
-        if (pos == index.end())
-        {
-            return noPosition;
-        }
-        IndexCarier& list = pos->second;
-        // seeking from the end: recently added clauses are removed most
-        // often (see Active::rollback)
-        for (size_type i = list.size(); i-- > 0; )
-        {
-            if (list[i] == __x)
-            {
-                list.erase(list.begin() + i);
-                if (list.empty())
-                {
-                    index.erase(pos);
-                }
-                return i;
-            }
-        }
-        return noPosition;
+        List& list = index[__x->getLeadingLiteral().getKey()];
+        Assert((position < list.clauses.size())
+                && (list.clauses[position] == __x.get()),
+                "ResolutionIndex: wrong position");
+        list.clauses[position] = 0;
+        ++list.gaps;
+        --mySize;
     }
 
     void
     ResolutionIndex::restore(const PClause& __x, size_type position)
     {
-        IndexCarier& list = index[__x->getLeadingLiteral()];
-        Assert(position <= list.size(), "ResolutionIndex: wrong position");
-        list.insert(list.begin() + position, __x);
+        List& list = index[__x->getLeadingLiteral().getKey()];
+        Assert((position < list.clauses.size()) && !list.clauses[position],
+                "ResolutionIndex: wrong position");
+        list.clauses[position] = __x.get();
+        --list.gaps;
+        ++mySize;
     }
 
-    std::pair< IndexCarier::const_iterator, 
-               IndexCarier::const_iterator >
-    ResolutionIndex::getStartingWith(const Literal& l) const
+    void
+    ResolutionIndex::removeLast(const PClause& __x)
     {
-        static const IndexCarier list; // outlives the returned iterators
-        IndexCarier::const_iterator lb = list.begin();
-        IndexCarier::const_iterator le = list.end();
-        index_t::const_iterator pos = index.find(l);
-        return (pos != index.end()) ? std::make_pair((pos->second).begin(),(pos->second).end()) : std::make_pair(lb, le);
+        List& list = index[__x->getLeadingLiteral().getKey()];
+        Assert(!list.clauses.empty() && (list.clauses.back() == __x.get()),
+                "ResolutionIndex: not the last clause");
+        list.clauses.pop_back();
+        --mySize;
     }
 
-    std::pair< IndexCarier::const_iterator, 
-               IndexCarier::const_iterator >
-    ResolutionIndex::getComplementary(Literal l)  const
+    const IndexCarier&
+    ResolutionIndex::getComplementary(Literal l) const
+    {
+        static const IndexCarier none;
+        l.negate();
+        return (l.getKey() < index.size()) ? index[l.getKey()].clauses : none;
+    }
+
+    bool
+    ResolutionIndex::hasComplementary(Literal l) const
     {
         l.negate();
-        return getStartingWith(l);
+        return (l.getKey() < index.size())
+            && (index[l.getKey()].clauses.size() > index[l.getKey()].gaps);
     }
 
     std::ostream&
     ResolutionIndex::dump(std::ostream& os) const
     {
-        for (index_t::const_iterator p = index.begin();
-                p != index.end();
-                ++p)
+        for (const List& list : index)
         {
-            os << "   ";
-            (p->first).dump(os);
-            os << " ----> ";
-            for(IndexCarier::const_iterator it = p->second.begin();
-                    it != p->second.end();
-                    ++it)
-                (*it)->dump(os);
-            os << std::endl;
+            for (const Clause* clause : list.clauses)
+            {
+                if (clause)
+                {
+                    os << "   ";
+                    clause->getLeadingLiteral().dump(os);
+                    os << " ----> ";
+                    clause->dump(os);
+                    os << std::endl;
+                }
+            }
         }
         return os;
     }
-
-
 } // namespace PropositionalProver
-
-

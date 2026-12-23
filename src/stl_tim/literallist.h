@@ -39,97 +39,81 @@
 #include "misc/assert.h"
 namespace PropositionalProver
 {
+    // The literals of a clause, or of one that has not been made (yet), in
+    // order. Most resolvents are redundant, so the tests that decide this
+    // work on ranges, and only those that are kept become clauses.
+    struct LiteralRange
+    {
+        typedef const Literal* const_iterator;
+
+        const_iterator first;
+        const_iterator last;
+
+        LiteralRange(const_iterator b, const_iterator e)
+        : first(b), last(e)
+        { }
+
+        const_iterator
+        begin() const { return first; }
+
+        const_iterator
+        end() const { return last; }
+
+        std::size_t
+        size() const { return last - first; }
+
+        const Literal&
+        getLeadingLiteral() const { return *first; }
+
+        // the type of the leading literal's attribute
+        Attribute::AttributeType
+        getType() const { return first->getAttribute().getType(); }
+
+        std::ostream&
+        dump(std::ostream& os) const
+        {
+            os << " {";
+            for (const Literal& literal : *this)
+            {
+                literal.dump(os);
+            }
+            return os << "} ";
+        }
+    };
+
     // types used to construct clauses
     // if unsure, use LiteraList, then, by conversion,
     // SortedLiteralList will be created
-    typedef std::vector<Literal> LiteralListBase;
-    class LiteralList : public LiteralListBase
-    {
-    public: 
-        typedef LiteralListBase::const_iterator const_iterator;
-        typedef LiteralListBase::iterator iterator;
+    typedef std::vector<Literal> LiteralList;
 
-        LiteralList()
-        : LiteralListBase()
-        { }
-
-        LiteralList(const LiteralList& l)
-        : LiteralListBase(l)
-        { }
-
-        template<typename _InputIterator>
-        LiteralList(const _InputIterator __first, const _InputIterator __last)
-        : LiteralListBase(__first, __last)
-        { }
-
-        std::ostream& dump(std::ostream& os) const
-        {
-            for(LiteralList::const_iterator it = this->begin();
-                    it != this->end();
-                    ++it)
-                it->dump(os);
-            return os;
-        }
-    };
-    // SortedLiteralList might be created directly to avoid 
-    // sorting overheads
-    class SortedLiteralList : private LiteralList
+    // in the order of a clause, without duplicates
+    class SortedLiteralList
     {
     public:
         typedef LiteralList::const_iterator const_iterator;
-        typedef LiteralList::iterator iterator;
-
-        SortedLiteralList()
-        : LiteralList()
-        { }
 
         SortedLiteralList(const LiteralList& l)
-        : LiteralList(l)
+        : myLiterals(l)
         {
-            this -> maintainStructure();
+            // The literals of most lists come from clauses and are in order
+            if (std::adjacent_find(myLiterals.begin(), myLiterals.end(),
+                        [](const Literal& l, const Literal& m) { return !(m < l); })
+                    == myLiterals.end())
+            {
+                return;
+            }
+            std::sort(myLiterals.begin(), myLiterals.end(), Literal::greater_literal());
+            myLiterals.erase(std::unique(myLiterals.begin(), myLiterals.end()),
+                    myLiterals.end());
         }
-
-        template <class _InputIterator> 
-        SortedLiteralList(const _InputIterator __first, const _InputIterator __last)
-        : LiteralList(__first, __last)
-        {
-            this -> maintainStructure();
-        }
-
-        iterator
-        begin() {return LiteralList::begin();}
 
         const_iterator
-        begin() const {return LiteralList::begin();}
-
-        iterator
-        end() {return LiteralList::end();}
+        begin() const { return myLiterals.begin(); }
 
         const_iterator
-        end() const {return LiteralList::end();}
-
-        void 
-        maintainStructure()
-        {
-            std::sort(this->begin(), this->end(), Literal::greater_literal());
-            iterator p = std::unique<iterator>(this->begin(), this->end());
-            this->erase(p, this->end());
-        }
-
-        void 
-        push_back(const Literal& literal)
-        {
-            Assert((LiteralList::size() == 0) || (literal <
-                        LiteralList::back()), 
-                    "attempt to insert into a wrong place!");
-            LiteralList::push_back(literal);
-        }
-
-        LiteralList::size_type
-        size() const
-        {
-            return LiteralList::size();
-        }
+        end() const { return myLiterals.end(); }
+    private:
+        LiteralList myLiterals;
     };
 } //namespace PropositionalProver
 #endif // __LITERALLIST_H__
