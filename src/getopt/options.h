@@ -32,6 +32,7 @@
 #include <string>
 
 #include "genoptions.h"
+#include "builder/ordering.h"
 #include "misc/exception.h"
 
 namespace Exceptions
@@ -111,6 +112,10 @@ public:
 
     const std::string&
     getOrderFileName() const  { return myOrderFile; }
+
+    // how the propositions are ordered without such a file
+    Ordering
+    getOrdering() const { return myOrdering; }
 
     bool
     isShowInput() const  { return myShowInput; }
@@ -234,6 +239,9 @@ private:
 
     std::string 
     myOrderFile;
+
+    Ordering
+    myOrdering;
 
     bool 
     myShowInput;

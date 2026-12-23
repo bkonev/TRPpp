@@ -24,7 +24,7 @@ cadical=yes
 # refused: a short message on stderr, no answer on stdout, status 1
 for bad in "--relevant-loops=candidates --loop-conclusion=pair" \
            "--loop-search=frames --loop-conclusion=dfk" \
-           "--induction-aug=nonsense" "--induction-candidates=nonsense" "--counting=nonsense" "--relevant-loops=nonsense" "extra-file"; do
+           "--induction-aug=nonsense" "--induction-candidates=nonsense" "--counting=nonsense" "--relevant-loops=nonsense" "--ordering=nonsense" "extra-file"; do
     check "refusal status ($bad)" 1 "$(status $bad tests/loop_search5.in)"
     check "refusal prints no answer ($bad)" "" "$(first $bad tests/loop_search5.in)"
 done
@@ -40,8 +40,29 @@ check "candidates dropped" yes \
 check "search skipped" yes \
     "$(positive "$(count relevant-skipped-searches $R tests/regression_relevant_skip.in)")"
 
-check "time limit" "Time limit reached" "$(first --no-lasso --time-limit 1 tests/FO/5/ring5.in)"
-check "time limit status" 3 "$(status --no-lasso --time-limit 1 tests/FO/5/ring5.in)"
+check "time limit" "Time limit reached" "$(first --no-lasso --time-limit 1 --ordering=input tests/FO/5/ring5.in)"
+check "time limit status" 3 "$(status --no-lasso --time-limit 1 --ordering=input tests/FO/5/ring5.in)"
+
+# the ordering of the propositions, from the least to the greatest. In these
+# clauses a, b, c, d occur 5, 3, 2 and 1 times; they have 3, 2, 1 and 2
+# neighbours; and only a and c occur with both signs
+ORDERED='and([or([a,b]),always(or([not a,next(c)])),always(or([not a,b])),always(or([a,not c])),always(or([a,b,d]))]).'
+order() { "$BIN" --snf -i "$@" /dev/stdin 2>/dev/null | sed -n 's/^order(\(.*\)).*/\1/p' | head -n 1; }
+check "--ordering=input" "a, b, c, d" "$(echo "$ORDERED" | order --ordering=input)"
+check "--ordering=degree" "a, d, b, c" "$(echo "$ORDERED" | order --ordering=degree)"
+check "--ordering=product" "a, d, c, b" "$(echo "$ORDERED" | order --ordering=product)"
+check "the default ordering" "a, d, c, b" "$(echo "$ORDERED" | order)"
+for how in input degree product; do
+    check "order(...) in the input comes before --ordering=$how" "b, a, d, c" \
+        "$(echo "order(b,a,d,c). $ORDERED" | order --ordering=$how)"
+    check "a syntax error with --ordering=$how is reported once" "line 1: syntax error" \
+        "$(echo 'and([or([a,,b])]).' | "$BIN" --snf --ordering=$how /dev/stdin 2>&1)"
+done
+orders=$(mktemp)
+echo 'order(d,c,b,a).' > "$orders"
+check "-o comes before --ordering" "d, c, b, a" \
+    "$(echo "$ORDERED" | order --ordering=product -o "$orders")"
+rm -f "$orders"
 
 # input from a pipe, which can be read only once
 check "SNF from a pipe" Satisfiable "$(cat tests/anatoli.in | first --no-lasso -q /dev/stdin)"
@@ -71,7 +92,7 @@ if [[ -x "$SNF" ]]; then
     rmdir "$dir"
 fi
 
-ALL="-s RR --relevant-loops=candidates"
+ALL="-s RR --relevant-loops=candidates --ordering=product"
 if [[ $cadical == yes ]]; then
     ALL="$ALL --induction-candidates=on --induction-aug=pending"
     check "pending-or-done concluded" yes \
@@ -94,7 +115,7 @@ if [[ $cadical == yes ]]; then
     done
     # in a thread: with the old search options, the prover itself does not
     # finish on counting_thread.in (O2formula10 of the ATVA 2011 set)
-    THREAD="--no-lasso -s DFS --induction-candidates=off --induction-aug=off --relevant-loops=off --counting=thread"
+    THREAD="--no-lasso -s DFS --induction-candidates=off --induction-aug=off --relevant-loops=off --ordering=input --counting=thread"
     check "--counting=thread answers" Unsatisfiable \
         "$(first $THREAD --time-limit 60 tests/counting_thread.in)"
     check "--counting without a value is the thread" yes \
@@ -132,7 +153,7 @@ if [[ $cadical == yes ]]; then
     check "lasso without a model" Unknown "$(first --lasso-only 10 tests/loop_search5.in)"
     check "lasso-only keeps the time limit" 3 \
         "$(status --lasso-only 100000000 --time-limit 1 tests/loop_search5.in)"
-    check "time limit with the lasso" 3 "$(status --time-limit 1 tests/FO/5/ring5.in)"
+    check "time limit with the lasso" 3 "$(status --time-limit 1 --ordering=input tests/FO/5/ring5.in)"
     # -r: the clause set is printed whatever the lasso search would find
     check "-r prints the clause set" \
         "$("$BIN" --no-lasso -r tests/anatoli.in | grep -vi '^Elapsed')" \
@@ -151,7 +172,7 @@ fi
 for test in tests/regression_waiting_name_2.in tests/loop_search2.in tests/very_tough.in; do
     check "the defaults are $ALL ($test)" "$(plain $ALL $test)" "$(plain $test)"
 done
-OLD="-s DFS --induction-candidates=off --induction-aug=off --relevant-loops=off"
+OLD="-s DFS --induction-candidates=off --induction-aug=off --relevant-loops=off --ordering=input"
 check "the defaults are not $OLD" no \
     "$([[ "$(plain $OLD tests/very_tough.in)" == "$(plain tests/very_tough.in)" ]] && echo yes || echo no)"
 for other in "--loop-conclusion=pair" "--loop-conclusion=dfk" "--loop-conclusion=both" \

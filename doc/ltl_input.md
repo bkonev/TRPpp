@@ -292,7 +292,8 @@ proposition is a word of letters, digits and `_` that starts with a letter
 or `_`, other than `and`, `or`, `not`, `always`, `sometime`, `next` and
 `order`. Comments run from `;`, `%` or `#` to the end of the line. The
 file may start with `order(p, q, ...).`, an ordering of the propositions
-(as does the file given by `-o`).
+from the least to the greatest (as does the file given by `-o`). Without
+one, TRP++ chooses it (`--ordering`, see [ordering.md](ordering.md)).
 
 TRP++ used to reject `_` in names and comments in SNF files; it accepts
 both now, so the SNF it translates from a formula with `_` in its names

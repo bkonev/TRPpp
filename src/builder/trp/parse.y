@@ -22,6 +22,7 @@ void trp_yyerror(void *, const char *);
 FILE* trp_yyinsave = (FILE*) 0;
 extern FILE* trp_yyin;
 bool  orderFileGiven = false;
+bool  trp_order_seen = false; // was there an order(...)?
 
 pbuilding_obj trp_parse_result;
 
@@ -80,6 +81,7 @@ order: /*no order given*/
          }
      | TOK_ORDER TOK_LPAR literal_list TOK_RPAR TOK_DOT
          {
+             trp_order_seen = true;
          }
      ;
 

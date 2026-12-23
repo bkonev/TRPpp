@@ -31,6 +31,7 @@ The defaults are the options that solved most formulas in our benchmarks:
 | `--relevant-loops` | `candidates` | drops loop candidates that cannot give a new clause |
 | `--induction-candidates` | `on` (SAT-based) | adds invariants of the initial states before the first saturation |
 | `--induction-aug` | `pending` (SAT-based) | adds invariants before the first loop search |
+| `--ordering` | `product` | numbers the propositions so that those that take part in few inferences are resolved upon first; see [doc/ordering.md](doc/ordering.md) |
 | lasso search | on (SAT-based) | looks for a model with a SAT solver in a second thread; `--no-lasso` turns it off |
 | `--counting` | `thread` (SAT-based) | tries to refute the input by counting, in a third thread; `off` turns it off |
 
@@ -38,7 +39,7 @@ The SAT-based ones need a build with [CaDiCaL](#cadical); without it they are
 off. To search as TRP++ did before these options:
 
 ```sh
-trp++ --no-lasso --counting=off --select-by=DFS --induction-candidates=off --induction-aug=off --relevant-loops=off clauses.trp
+trp++ --no-lasso --counting=off --select-by=DFS --induction-candidates=off --induction-aug=off --relevant-loops=off --ordering=input clauses.trp
 ```
 
 The threads run next to resolution, and the first answer wins. The counting rule

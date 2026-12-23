@@ -60,3 +60,13 @@ order           return TOK_ORDER;
                    }    
 
 %%
+
+// begins with another input
+void
+trp_restart_scanner(FILE* input)
+{
+    yyrestart(input);
+    yylineno = 1;
+    trp_errlineno = -1;
+    BEGIN(INITIAL);
+}

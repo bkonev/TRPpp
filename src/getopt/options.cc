@@ -345,6 +345,24 @@ TRPPPOptions::TRPPPOptions(int argc, char** argv)
         myTimeLimit = static_cast<unsigned int>(args_info.time_limit_arg);
     }
 
+    const std::string ordering(args_info.ordering_given ? args_info.ordering_arg : "product");
+    if(ordering == "input")
+    {
+        myOrdering = Ordering::input;
+    }
+    else if(ordering == "product")
+    {
+        myOrdering = Ordering::product;
+    }
+    else if(ordering == "degree")
+    {
+        myOrdering = Ordering::degree;
+    }
+    else
+    {
+        reportFailure("Illegal value for the \"ordering\" option: " + ordering + "\n");
+    }
+
     if(args_info.order_given)
     {
         myOrderFile = args_info.order_arg;

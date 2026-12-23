@@ -58,7 +58,8 @@ ltl() {
 R="--no-lasso --counting=off"
 sets=("" "$R" "--loop-conclusion=dfk $R" "$R --FSR"
       "$R --loop-conclusion=pair --relevant-loops=off" "$R --loop-conclusion=both"
-      "$R --relevant-loops=lhs" "$R --select-by=DFS --induction-candidates=off --induction-aug=off")
+      "$R --relevant-loops=lhs" "$R --ordering=degree"
+      "$R --select-by=DFS --induction-candidates=off --induction-aug=off --ordering=input")
 if [[ $cadical == yes ]]; then
     sets+=("$R --induction" "$R --loop-search=frames"
            "--no-lasso --counting=early --induction-candidates=off --induction-aug=off"
@@ -83,7 +84,7 @@ status() { "$@" >/dev/null 2>&1; echo $?; }
 expect "a file that cannot be written: refused at once" 1 \
     "$(status "$BIN" --proof="$dir/no/such/dir" tests/loop_search5.in)"
 echo old > "$dir/old"
-"$BIN" -q --time-limit=1 $R --proof="$dir/old" tests/FO/5/ring5.in >/dev/null
+"$BIN" -q --time-limit=1 $R --ordering=input --proof="$dir/old" tests/FO/5/ring5.in >/dev/null
 expect "an old proof does not survive a run without an answer" no "$([[ -e $dir/old ]] && echo yes || echo no)"
 echo 'and([ or([]) ]).' > "$dir/empty.in"
 "$BIN" -q --proof="$dir/empty" "$dir/empty.in" >/dev/null

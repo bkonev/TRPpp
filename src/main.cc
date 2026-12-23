@@ -180,11 +180,10 @@ int main(int argc, char **argv)
 
         // parse the file: SNF clauses as they are, an LTL formula after
         // its translation into SNF (--snf, --ltl, --auto)
-        std::string snf;   // the clauses, if not read from the file; parsed in place
+        std::string snf;   // the clauses
         std::unique_ptr<TRPParser<Builder>> parserOwner;
         bool ltl = cmdOptions.getInputFormat() == InputFormat::ltl;
         std::string text;
-        if (cmdOptions.getInputFormat() != InputFormat::snf)
         {
             std::ifstream in(cmdOptions.getFileName(), std::ios::binary);
             if (!in)
@@ -214,27 +213,14 @@ int main(int argc, char **argv)
                 return 1;
             }
         }
-        else if (cmdOptions.getInputFormat() == InputFormat::automatic)
-        {
-            // not from the file again: a pipe can only be read once
-            snf.swap(text);
-        }
-        if (cmdOptions.getInputFormat() != InputFormat::snf)
-        {
-            // (never empty: looksLikeSnf has seen a word, or it is a translation)
-            FILE* input = fmemopen(&snf[0], snf.size(), "r");
-            if (!input)
-            {
-                std::cerr << "Cannot read the clauses from memory" << std::endl;
-                return 1;
-            }
-            parserOwner.reset(new TRPParser<Builder>(input, cmdOptions.getOrderFileName()));
-        }
         else
         {
-            parserOwner.reset(new TRPParser<Builder>(cmdOptions.getFileName(),
-                                     cmdOptions.getOrderFileName()));
+            snf.swap(text);
         }
+        parserOwner.reset(new TRPParser<Builder>(snf, cmdOptions.getOrderFileName(),
+                    cmdOptions.getOrdering()));
+        snf.clear();
+        snf.shrink_to_fit();
         TRPParser<Builder>& parser = *parserOwner;
         if(parser.parseOk())
         {

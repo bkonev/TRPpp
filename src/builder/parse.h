@@ -33,12 +33,15 @@
 #include <cstring>
 #include <cerrno>
 #include "generic_builder.h"
+#include "ordering.h"
 
 extern int trp_yyparse(void *);
 extern FILE *trp_yyin;
 extern FILE *trp_yyinsave;
 extern bool orderFileGiven;
 extern int trp_errlineno;
+extern bool trp_order_seen;
+extern void trp_restart_scanner(FILE*);
 
 extern Builders::pbuilding_obj trp_parse_result;
 
@@ -92,11 +95,10 @@ namespace Parsers
     class TRPParser
     {
     public:
-        TRPParser(const std::string&, const std::string& orderFileName = "");
-
-        // parses SNF clauses read from an open file (closed by the parser);
-        // used for the SNF translated from an LTL formula
-        TRPParser(FILE* input, const std::string& orderFileName);
+        // Parses SNF clauses. The text is not changed, though it is not
+        // const. The ordering is used if there is no order file and the
+        // text does not begin with order(...).
+        TRPParser(std::string& text, const std::string& orderFileName, Ordering ordering);
 
         bool
         parseOk() const
@@ -136,22 +138,47 @@ namespace Parsers
     };
 
     template<typename _ConcreteBuilder> 
-        TRPParser<_ConcreteBuilder>::TRPParser(const std::string& fileName, const std::string& orderFileName)
+        TRPParser<_ConcreteBuilder>::TRPParser(std::string& text,
+                const std::string& orderFileName, Ordering ordering)
+        : myParseOk(false), myBuildingObj(0)
         {
-            FILE* input = fopen(fileName.c_str(),"r");
-            if (!input) 
+            const auto open = [&text]()
             {
-                std::string error = "Cannot open \"" + fileName + "\"\n" + 
-                    std::strerror(errno);
-                throw FileError(error);
+                // (a file in memory may not be empty)
+                static char nothing[] = " ";
+                FILE* input = text.empty() ? fmemopen(nothing, 1, "r")
+                    : fmemopen(&text[0], text.size(), "r");
+                if (!input)
+                {
+                    throw FileError("Cannot read the clauses from memory");
+                }
+                return input;
+            };
+            trp_order_seen = false;
+            if (ordering != Ordering::input && orderFileName.empty())
+            {
+                // The numbers of the propositions are given in the order in
+                // which the builder sees them, so first read the text
+                // without it
+                Builders::OrderingBuilder occurrences;
+                orderFileGiven = false;
+                trp_yyinsave = open();
+                trp_restart_scanner(trp_yyinsave);
+                const bool good = !trp_yyparse(&occurrences);
+                closeInputFiles();
+                if (!good)
+                {
+                    return; // the error has been reported
+                }
+                if (!trp_order_seen)
+                {
+                    for (const std::string& name : occurrences.getOrder(ordering))
+                    {
+                        myBuilder.build_atom(name.c_str());
+                    }
+                }
             }
-            parse(input, orderFileName);
-        }
-
-    template<typename _ConcreteBuilder> 
-        TRPParser<_ConcreteBuilder>::TRPParser(FILE* input, const std::string& orderFileName)
-        {
-            parse(input, orderFileName);
+            parse(open(), orderFileName);
         }
 
     template<typename _ConcreteBuilder> 
@@ -178,6 +205,7 @@ namespace Parsers
                 orderFileGiven = false;
                 trp_yyin = trp_yyinsave;
             }
+            trp_restart_scanner(trp_yyin);
 
             try
             {
