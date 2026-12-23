@@ -35,6 +35,7 @@
 #include "proof/log.h"
 #include <vector>
 #include "stl_tim/stl_tim.h"
+#include "interrupthandler.h"
 #include "misc/exception.h"
 #include "misc/assert.h"
 #include "config.h"
@@ -355,16 +356,46 @@ namespace Adaptors
         Adaptor::subsumesOrEqual(const _Iterator firstBegin,  const _Iterator firstEnd, 
                             const _Iterator secondBegin, const _Iterator secondEnd)
         {
-            for(_Iterator second = secondBegin; second != secondEnd; ++second)
+            const auto subsumed = [&](const internal_clause_rep& clause)
             {
-                _Iterator first = firstBegin;
-                while ((first != firstEnd)
-                        && !PropositionalProver::clauseSubsumesOrEqual(
-                            *first->getInternalRep(), *second->getInternalRep()))
+                for (_Iterator first = firstBegin; first != firstEnd; ++first)
                 {
-                    ++first;
+                    if (PropositionalProver::clauseSubsumesOrEqual(
+                            *first->getInternalRep(), *clause))
+                    {
+                        return true;
+                    }
                 }
-                if (first == firstEnd)
+                return false;
+            };
+            // The sets can have many thousands of clauses: then not every
+            // clause is compared with every other one
+            const std::size_t fewClauses = 8;
+            PropositionalProver::SubsumptionIndex index;
+            const bool useIndex = std::size_t(std::distance(firstBegin, firstEnd)) > fewClauses;
+            if (useIndex)
+            {
+                for (_Iterator first = firstBegin; first != firstEnd; ++first)
+                {
+                    if (first->getInternalRep()->size() == 0)
+                    {
+                        return true; // the empty clause subsumes everything
+                    }
+                    index.insert(first->getInternalRep());
+                }
+            }
+            for (_Iterator second = secondBegin; second != secondEnd; ++second)
+            {
+                // the time limit must be able to end this
+                SignalHandling::processPending();
+                const internal_clause_rep clause = second->getInternalRep();
+                const bool found = useIndex
+                    ? ((clause->size() != 0) && (index.forwardSubsumes(*clause) != 0))
+                    : subsumed(clause);
+                Assert(!useIndex || (std::distance(firstBegin, firstEnd) > 1000)
+                        || (found == subsumed(clause)),
+                        "subsumesOrEqual: the index and the comparison differ");
+                if (!found)
                 {
                     return false;
                 }
