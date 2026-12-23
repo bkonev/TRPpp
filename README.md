@@ -135,6 +135,19 @@ cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release
 cmake --build build/release
 ```
 
+## Original versions
+
+The folder [`original/`](original) holds the original packages, for historic
+reference only:
+
+- [`trp++2.2.zip`](original/trp++2.2.zip): the sources of TRP++ 2.2. They do not
+  compile with modern compilers; use the current sources in this repository.
+- [`translate.zip`](original/translate.zip): the original translator from LTL to
+  SNF, in OCaml. [`Clausifier/`](Clausifier/README.md) is its current version.
+
+Both can also be found at <https://cgi.csc.liv.ac.uk/~konev/software/trp++/>.
+The files in them are unchanged, only packed as zip instead of `tar.bz2`.
+
 ## Notes
 
 - Program name is read from `PROGNAME` and version from `VERSION`.
