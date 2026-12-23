@@ -32,11 +32,18 @@ namespace Proofs
         explicit Failure(const std::string& what) : std::runtime_error(what) { }
     };
 
-    // At the start of a run: throws Failure if the file cannot be written, before
-    // time is spent on the search, and removes an old proof, which must not
-    // be taken for one of this run
+    // another file of the run: what it is, and its name (empty if none)
+    struct OtherFile
+    {
+        const char* what;
+        std::string name;
+    };
+
+    // At the start of a run: throws Failure if the file cannot be written or is
+    // one of the others, before time is spent on the search, and removes an old
+    // proof, which must not be taken for one of this run
     void
-    prepareFile(const std::string& file);
+    prepareFile(const std::string& file, const std::vector<OtherFile>& others);
 
     // Each writes the file under another name and renames it when it is
     // complete, and returns the number of facts or states in it. Every step of a

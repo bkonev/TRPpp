@@ -86,6 +86,33 @@ expect "a file that cannot be written: refused at once" 1 \
 echo old > "$dir/old"
 "$BIN" -q --time-limit=1 $R --ordering=input --proof="$dir/old" tests/FO/5/ring5.in >/dev/null
 expect "an old proof does not survive a run without an answer" no "$([[ -e $dir/old ]] && echo yes || echo no)"
+# files that --proof must not touch: refused, and still there
+refused() {     # name, file for the proof, file that must stay, options...
+    local name=$1 file=$2 kept=$3 before message; shift 3
+    before=$(cksum < "$kept")
+    message=$("$BIN" -q --proof="$file" "$@" 2>&1); local status=$?
+    expect "$name is refused" "1 --proof:" "$status ${message%% *}"
+    expect "$name is not changed" "$before" "$(cksum < "$kept" 2>&1)"
+}
+cp tests/anatoli.in "$dir/mine.in"
+ln -s mine.in "$dir/soft"; ln "$dir/mine.in" "$dir/hard"
+echo 'order(x).' > "$dir/order"
+refused "the input file" "$dir/mine.in" "$dir/mine.in" "$dir/mine.in"
+refused "the input file by another path" "$dir/./mine.in" "$dir/mine.in" "$dir/mine.in"
+refused "a symbolic link to the input" "$dir/soft" "$dir/mine.in" "$dir/mine.in"
+refused "a hard link to the input" "$dir/hard" "$dir/mine.in" "$dir/mine.in"
+refused "the order file" "$dir/order" "$dir/order" -o "$dir/order" "$dir/mine.in"
+if [[ $cadical == yes ]]; then
+    refused "the certificate, not there yet," "$dir/cert" "$dir/mine.in" \
+        --counting=thread --counting-certificate="$dir/./cert" "$dir/mine.in"
+fi
+mkdir "$dir/folder"
+refused "a folder" "$dir/folder" "$dir/mine.in" "$dir/mine.in"
+# the temporary file is a new one, and gone afterwards
+echo mine > "$dir/c.part"
+"$BIN" -q $R --proof="$dir/c" tests/loop_search5.in >/dev/null
+expect "a file FILE.part stays" mine "$(cat "$dir/c.part" 2>&1)"
+expect "no temporary file is left" "c c.part" "$(cd "$dir" && echo c c.*)"
 echo 'and([ or([]) ]).' > "$dir/empty.in"
 "$BIN" -q --proof="$dir/empty" "$dir/empty.in" >/dev/null
 expect "an empty clause in the input" "VERIFIED Unsatisfiable" "$("$CHECK" "$dir/empty.in" "$dir/empty")"

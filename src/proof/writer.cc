@@ -22,7 +22,9 @@
 #include <memory>
 #include <set>
 #include <unordered_map>
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 namespace Proofs
 {
@@ -43,8 +45,8 @@ namespace Proofs
         {
         public:
             explicit File(const std::string& name)
-            : myName(name), myPart(isSpecial(name) ? name : name + ".part"),
-              myFile(std::fopen(myPart.c_str(), "w"))
+            : myName(name), myPart(name),
+              myFile(isSpecial(name) ? std::fopen(name.c_str(), "w") : openPart())
             {
                 if (!myFile)
                     throw Failure("cannot write " + myPart + ": " + std::strerror(errno));
@@ -85,7 +87,52 @@ namespace Proofs
         private:
             std::string myName, myPart;
             FILE* myFile;
+
+            // Makes a new file next to the one wanted, never one that is
+            // there: it may be the user's, or that of another run. (Not by
+            // mkstemp, which ignores the umask.)
+            FILE*
+            openPart()
+            {
+                const std::string base = myName + ".part-" + std::to_string(getpid());
+                int file = -1;
+                for (int i = 0; i < 1000; ++i)
+                {
+                    myPart = i ? base + "-" + std::to_string(i) : base;
+                    file = open(myPart.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0666);
+                    if (file >= 0 || errno != EEXIST) break;
+                }
+                return file < 0 ? 0 : fdopen(file, "w");
+            }
         };
+
+        // the folder of a file, and its name there
+        std::pair<std::string, std::string>
+        splitName(const std::string& name)
+        {
+            const size_t slash = name.rfind('/');
+            if (slash == std::string::npos) return std::make_pair(".", name);
+            return std::make_pair(name.substr(0, slash + 1), name.substr(slash + 1));
+        }
+
+        // Are these two names of one file, also by a link or another
+        // spelling? Devices and pipes do not count: a terminal may well be
+        // both the input and the output.
+        bool
+        isSameFile(const std::string& a, const std::string& b)
+        {
+            const auto same = [](const struct stat& s, const struct stat& t)
+            { return s.st_dev == t.st_dev && s.st_ino == t.st_ino; };
+            struct stat s, t;
+            const bool isA = stat(a.c_str(), &s) == 0, isB = stat(b.c_str(), &t) == 0;
+            if (isA && isB) return S_ISREG(s.st_mode) && same(s, t);
+            if (isA || isB) return false;
+            // neither is there yet
+            const auto partsA = splitName(a), partsB = splitName(b);
+            return partsA.second == partsB.second
+                && stat(partsA.first.c_str(), &s) == 0
+                && stat(partsB.first.c_str(), &t) == 0 && same(s, t);
+        }
 
         typedef std::vector<int> Ints;
         typedef std::vector<long> Hints;
@@ -1527,9 +1574,21 @@ namespace Proofs
     }
 
     void
-    prepareFile(const std::string& file)
+    prepareFile(const std::string& file, const std::vector<OtherFile>& others)
     {
-        if (isSpecial(file)) return;
+        for (const OtherFile& other : others)
+            if (!other.name.empty() && isSameFile(file, other.name))
+                throw Failure(file + " is the " + other.what);
+        if (isSpecial(file))
+        {
+            struct stat s;
+            if (stat(file.c_str(), &s) == 0 && S_ISDIR(s.st_mode))
+                throw Failure(file + " is a directory");
+            // (a pipe is not opened: that would wait for its reader)
+            if (access(file.c_str(), W_OK) != 0)
+                throw Failure("cannot write " + file + ": " + std::strerror(errno));
+            return;
+        }
         {
             File test(file);
         }

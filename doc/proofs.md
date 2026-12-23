@@ -116,7 +116,12 @@ An answer must not come without its proof quietly:
 - a file that cannot be written is refused before the search starts, and an
   old file of the same name is removed then, so it cannot be taken for the
   proof of a run that was stopped;
-- the file has its name only when it is complete (until then, `FILE.part`);
+- a folder is refused in the same way, and so is the input file, the order file
+  (`-o`) or the file for `--counting-certificate`, under whatever name: nothing
+  is removed or overwritten then;
+- the file has its name only when it is complete. Until then it is a new file
+  `FILE.part-<process id>`, which is left behind only if the run is killed while
+  it writes;
 - if a proof or model cannot be made, the answer is still printed, with
   `NO PROOF WRITTEN: <reason>` or `NO MODEL WRITTEN: <reason>` on the standard
   error, and the exit status is 4, also with `--quiet`.

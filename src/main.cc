@@ -155,7 +155,10 @@ int main(int argc, char **argv)
         {
             try
             {
-                Proofs::prepareFile(proofFile);
+                Proofs::prepareFile(proofFile, {
+                        { "input file", cmdOptions.getFileName() },
+                        { "order file", cmdOptions.getOrderFileName() },
+                        { "file for --counting-certificate", cmdOptions.getCountingCertificate() } });
             }
             catch (const Proofs::Failure& e)
             {
