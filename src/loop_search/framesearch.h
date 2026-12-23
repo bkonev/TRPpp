@@ -110,6 +110,20 @@ namespace TemporalProver
         goal(const Literal& l, const Literal& w, unsigned long budget,
                 bool& complete);
 
+        // Every certificate known for l, as clauses. Only all of them
+        // together are a loop: the one returned by goal may need others
+        std::vector<LiteralList>
+        allCertificates(const Literal& l)
+        {
+            std::vector<LiteralList> result;
+            for (const Cube& c : myFrames[toPLit(l)].infinity)
+            {
+                result.push_back(LiteralList());
+                for (PLit p : c) result.back().push_back(toLiteral(-p));
+            }
+            return result;
+        }
+
         const FrameSearchStatistics&
         getStatistics() const { return myStats; }
 

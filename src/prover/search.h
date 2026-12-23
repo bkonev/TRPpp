@@ -42,6 +42,8 @@
 #include "getopt/options.h"
 #include "modules.h"
 #include "interrupthandler.h"
+#include "proof/log.h"
+#include "proof/writer.h"
 #include <algorithm>
 #include <chrono>
 #include <iomanip>
@@ -189,6 +191,21 @@ namespace TemporalProver
         // --select-by=RR)
         std::size_t myFirstEventuality = 0;
 
+#ifdef TRP_HAVE_CADICAL
+        // the counting rule has succeeded: the empty clause
+        void
+        concludeFromCounting(const CountingRule<ClauseSet>& rule)
+        {
+            const clauseid_t note = Provenance::addNote(rule.getInfo());
+            if (Proofs::Log::current)
+            {
+                Proofs::Log::current->counting(note, rule.getProof());
+            }
+            myClauseSet.push_back(ClauseSet::make_uclause(
+                        typename ClauseSet::LiteralList(), Provenance(Provenance::note, note)));
+        }
+#endif
+
         ClauseSet&
         getLoopSearchClauseSet()
         {
@@ -232,9 +249,10 @@ namespace TemporalProver
             myCountingThread.reset(new CountingThread<ClauseSet>(myClauseSet));
             const bool quiet = options.isQuiet();
             const bool profile = options.isProfile();
+            const std::string proofFile = options.getProofFile();
             myCountingThread->start(options.getCountingBudget(), options.getCountingMaxRounds(),
                     options.getCountingCertificate(),
-                    [quiet, profile, start](const CountingRule<ClauseSet>& rule)
+                    [quiet, profile, start, proofFile](const CountingRule<ClauseSet>& rule)
                 {
                     const double seconds = std::chrono::duration<double>(
                             std::chrono::steady_clock::now() - start).count();
@@ -249,7 +267,12 @@ namespace TemporalProver
                         std::cout << "Profile: counting-rounds "
                             << rule.getStatistics().rounds << std::endl;
                     std::cout.flush();
-                    std::_Exit(0);
+                    if (proofFile.empty())
+                        std::_Exit(0);
+                    // only the clauses of the input, which nobody changes
+                    std::_Exit(Proofs::report("Proof", "steps", proofFile, quiet, [&rule, &proofFile]() {
+                                return Proofs::writeCounting(*Proofs::Log::current, rule.getProof(), proofFile);
+                            }));
                 });
         }
         if (options.isCountingEarly())
@@ -303,8 +326,7 @@ namespace TemporalProver
             if (myCountingEarly->run(options.getCountingBudget(),
                         options.getCountingMaxRounds(), options.getCountingCertificate()))
             {
-                myClauseSet.push_back(ClauseSet::make_uclause(
-                            typename ClauseSet::LiteralList(), Provenance(Provenance::note, Provenance::addNote(myCountingEarly->getInfo()))));
+                concludeFromCounting(*myCountingEarly);
                 std::pair<bool, bool> early = myClauseSet.saturate(options);
                 if (early.first)
                     return true;
@@ -436,8 +458,7 @@ namespace TemporalProver
             if (myCounting->apply(myClauseSet, waiting, options.getCountingBudget(),
                         options.getCountingMaxRounds(), options.getCountingCertificate()))
             {
-                myClauseSet.push_back(ClauseSet::make_uclause(
-                            typename ClauseSet::LiteralList(), Provenance(Provenance::note, Provenance::addNote(myCounting->getInfo()))));
+                concludeFromCounting(*myCounting);
                 result = myClauseSet.saturate(options);
                 if (result.first)
                     return true;
@@ -584,6 +605,22 @@ namespace TemporalProver
                                         Provenance::frame));
                         }
                         loopExists = !certificates.empty();
+                        if (loopExists && Proofs::Log::current)
+                        {
+                            // the certificates found (the conclusions
+                            // count on their order), then all others
+                            std::vector<std::vector<Proofs::Lit>> members;
+                            for (const typename ClauseSet::UClause& c : frameLoop)
+                                members.push_back(Proofs::literalsOf(*c.getInternalRep()));
+                            for (const std::vector<typename ClauseSet::Literal>& c :
+                                    myFrameSearch->allCertificates(l))
+                            {
+                                members.push_back(std::vector<Proofs::Lit>());
+                                for (const typename ClauseSet::Literal& p : c)
+                                    members.back().push_back(Proofs::toLit(p));
+                            }
+                            Proofs::Log::current->frameLoopFound(Proofs::toLit(l), members);
+                        }
                         Profiling::endLoopSearch(loopExists, frameLoop.size(),
                                 resolventsSoFar() - resolventsBefore);
                     }

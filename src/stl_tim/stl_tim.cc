@@ -33,6 +33,7 @@
 #include <unordered_set>
 #include <vector>
 #include "interrupthandler.h"
+#include "proof/log.h"
 
 namespace PropositionalProver
 {
@@ -212,6 +213,20 @@ namespace PropositionalProver
         return dead;
     }
 
+    // for the proof (--proof): the empty clause
+    static void
+    logContradiction(const PClause& clause, bool loopSearch)
+    {
+        if (!Proofs::Log::current)
+        {
+            return;
+        }
+        if (loopSearch)
+            Proofs::Log::current->contradictionInLoop(clause);
+        else
+            Proofs::Log::current->contradiction(clause);
+    }
+
     std::pair<bool, bool>
     ClauseSet::saturate(const ClauseSet::Flags& f)
     {
@@ -251,6 +266,7 @@ namespace PropositionalProver
             // leading literal, so it must not reach the inferences.
             if (current->size() == 0)
             {
+                logContradiction(current, f.loopSearch);
                 return std::make_pair(true, true);
             }
             // checking whether it is redundand: DISCOUNT algorithm
@@ -280,6 +296,14 @@ namespace PropositionalProver
             // A new clause enters the active set: the clause set has
             // changed, even if no resolvent survives below.
             anythingNew = true;
+            if (Proofs::Log::current)
+            {
+                // only a clause that gets here can become a parent
+                if (f.loopSearch)
+                    Proofs::Log::current->activatedInLoop(current);
+                else
+                    Proofs::Log::current->add(current);
+            }
             // simplifying Active by current..
 #ifdef DEBUG
             std::vector<PClause> deleted;
@@ -521,6 +545,7 @@ namespace PropositionalProver
             }
             // put what rests into passive
             bool success = false; //is empty clause generated?
+            PClause contradiction; // the first one
             for (size_t p = 0; p < newlist.size(); ++p)
             {
                 if (newlist.isDeleted(p))
@@ -575,14 +600,21 @@ TRACE(FSRModule, {
                     }
                 }
 
+                if (clause->size() == 0 && !contradiction)
+                {
+                    contradiction = clause;
+                }
                 passive.push_back(clause); // still, we do not want to loos
                                            // the generated clauses (might
                                            // be useful)
             }
             if (success)
+            {
+                logContradiction(contradiction, f.loopSearch);
                 // it is always the case: if empty clause is here, it's a 
                 // new information
                 return std::make_pair(true, true);
+            }
         } // while(passive.size())
         return std::make_pair(false, anythingNew); // passive is empty, 
                                                    // empty clause not derived

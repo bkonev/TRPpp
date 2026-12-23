@@ -41,6 +41,7 @@
 #include "interrupthandler.h"
 #include "getopt/options.h"
 #include "temporal_resolution/waitingliteral.h"
+#include "proof/log.h"
 
 namespace TemporalProver
 {
@@ -234,6 +235,22 @@ namespace TemporalProver
         void
         relevantCandidates(_Base& candidates, bool drop);
 
+        // for the proof (--proof): the loop in this list has been found
+        void
+        logLoop() const
+        {
+            if (!Proofs::Log::current)
+            {
+                return;
+            }
+            std::vector<Proofs::PClause> members;
+            for (const_iterator i = internal_begin(); i != internal_end(); ++i)
+            {
+                members.push_back(i->getInternalRep());
+            }
+            Proofs::Log::current->loopFound(Proofs::toLit(myLiteral), members);
+        }
+
         // this search has had an iteration with no relevant candidate
         bool myRelevantStop = false;
 
@@ -286,6 +303,10 @@ namespace TemporalProver
             // Each iteration starts from the same clauses: the changes made
             // below are undone at its end.
             myClauseSet.startRecording();
+            if (Proofs::Log::current)
+            {
+                Proofs::Log::current->startIteration();
+            }
             // --relevant-loops=lhs: without the step clauses that an
             // earlier iteration has found to be inactive at every
             // relevant state (rollback restores them)
@@ -313,6 +334,7 @@ namespace TemporalProver
                 myClauseSet.rollback();
                 // empty loop
                 this->clear(); 
+                logLoop();
                 return true;
             }
 
@@ -362,6 +384,7 @@ namespace TemporalProver
                 {
                     this->_Base::push_back(*ixi);
                 }
+                logLoop();
                 return true;
             }
             // else 

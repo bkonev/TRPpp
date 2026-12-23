@@ -29,6 +29,7 @@
 #define __CLASSICALRULE_H__
 
 #include "temporalrule.h"
+#include "proof/log.h"
 
 namespace TemporalProver
 {
@@ -100,6 +101,11 @@ namespace TemporalProver
             typename ClauseSet::LiteralList nowList, nextList; // making empty 
                                                                // lists
 
+            if (Proofs::Log::current)
+            {
+                Proofs::Log::current->waiting(Proofs::toLit(wl), Proofs::toLit(*i));
+            }
+
             Literal notwl = wl; // negation of wl
             notwl.negate();
 
@@ -128,7 +134,8 @@ namespace TemporalProver
             // creating a universal clause
             list.push_back(eventualityLiteral);
             list.push_back(wl);
-            typename ClauseSet::UClause universalClause = ClauseSet::make_uclause(list, Provenance::augmentUniversal);
+            typename ClauseSet::UClause universalClause = ClauseSet::make_uclause(list,
+                    Provenance(Provenance::augmentUniversal, i->getId()));
             // putting it into the clause set
             clauseSet.push_back(universalClause);
         }
@@ -142,18 +149,28 @@ namespace TemporalProver
                     loopEnd, const EClause& eventualityClause,
                     ClauseSet& clauseSet, LoopConclusion conclusion)
             {
+                // for the proof (--proof): the number of the loop
+                clauseid_t loop = 0;
+                if (Proofs::Log::current)
+                {
+                    loop = Proofs::Log::current->lastLoop();
+                    Proofs::Log::current->useLastLoop(eventualityClause.getId());
+                }
+                clauseid_t member = 0;
                 if(conclusion == LoopConclusion::dfk)
                 {
                     // C for every loop clause; a loop in true gives the
                     // empty clause
                     if(loopBegin == loopEnd)
                     {
-                        clauseSet.push_back(ClauseSet::make_uclause(typename ClauseSet::LiteralList(), Provenance::loopDfk));
+                        clauseSet.push_back(ClauseSet::make_uclause(typename ClauseSet::LiteralList(),
+                                    Provenance(Provenance::loopDfk, loop, member)));
                     }
-                    for(IN i = loopBegin; i != loopEnd; ++i)
+                    for(IN i = loopBegin; i != loopEnd; ++i, ++member)
                     {
                         typename ClauseSet::LiteralList loopLiterals(i->begin(), i->end());
-                        clauseSet.push_back(ClauseSet::make_uclause(loopLiterals, Provenance::loopDfk));
+                        clauseSet.push_back(ClauseSet::make_uclause(loopLiterals,
+                                    Provenance(Provenance::loopDfk, loop, member)));
                     }
                     return;
                 }
@@ -185,7 +202,8 @@ namespace TemporalProver
                         // not w_l or l
                         LiteralList singleList(tmpList);
                         singleList.push_back(eventualityLiteral);
-                        clauseSet.push_back(ClauseSet::make_uclause(singleList, Provenance::loopSingle));
+                        clauseSet.push_back(ClauseSet::make_uclause(singleList,
+                                    Provenance(Provenance::loopSingle, loop, member)));
                     }
                     if(!pair)
                     {
@@ -195,12 +213,14 @@ namespace TemporalProver
                     // a step clause
                     LiteralList tmpList2;
                     tmpList2.push_back(eventualityLiteral);
-                    typename ClauseSet::SClause stepClause = ClauseSet::make_sclause(tmpList, tmpList2, Provenance::loopStep);
+                    typename ClauseSet::SClause stepClause = ClauseSet::make_sclause(tmpList, tmpList2,
+                            Provenance(Provenance::loopStep, loop, member));
                     // putting into the clause set
                     clauseSet.push_back(stepClause);
                     // a universal clause
                     eventualityClauseList.push_back(eventualityLiteral);
-                    typename ClauseSet::UClause universalClause = ClauseSet::make_uclause(eventualityClauseList, Provenance::loopUniversalConclusion);
+                    typename ClauseSet::UClause universalClause = ClauseSet::make_uclause(eventualityClauseList,
+                            Provenance(Provenance::loopUniversalConclusion, loop, member));
                     // putting into the clause set
                     clauseSet.push_back(universalClause);
                 }
@@ -208,7 +228,7 @@ namespace TemporalProver
                 {
                     for(IN i = loopBegin;
                             i != loopEnd;
-                            ++i)
+                            ++i, ++member)
                     {
                         LiteralList loopLiterals(i->begin(), i->end());
                         if(single)
@@ -217,7 +237,8 @@ namespace TemporalProver
                             LiteralList singleList(loopLiterals);
                             singleList.push_back(eventualityLiteral);
                             singleList.push_back(notWLiteral);
-                            clauseSet.push_back(ClauseSet::make_uclause(singleList, Provenance::loopSingle));
+                            clauseSet.push_back(ClauseSet::make_uclause(singleList,
+                                    Provenance(Provenance::loopSingle, loop, member)));
                         }
                         if(!pair)
                         {
@@ -227,7 +248,7 @@ namespace TemporalProver
                         loopLiterals.push_back(eventualityLiteral);
                         typename ClauseSet::SClause stepClause =
                             ClauseSet::make_sclause(tmpList, loopLiterals,
-                                    Provenance::loopStep);
+                                    Provenance(Provenance::loopStep, loop, member));
                         // putting into the clause set
                         clauseSet.push_back(stepClause);
                         // generating a universal clause
@@ -235,7 +256,8 @@ namespace TemporalProver
                                 eventualityClauseList.end(),
                                   back_inserter(loopLiterals));
                         typename ClauseSet::UClause universalClause =
-                            ClauseSet::make_uclause(loopLiterals, Provenance::loopUniversalConclusion);
+                            ClauseSet::make_uclause(loopLiterals,
+                                    Provenance(Provenance::loopUniversalConclusion, loop, member));
                         // putting into the clause set
                         clauseSet.push_back(universalClause);
                     }

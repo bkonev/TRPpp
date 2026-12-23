@@ -113,6 +113,7 @@ file(GLOB TRP_SOURCES CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/src/adaptor/*.cc"
   "${CMAKE_SOURCE_DIR}/src/builder/*.cc"
   "${CMAKE_SOURCE_DIR}/src/prover/*.cc"
+  "${CMAKE_SOURCE_DIR}/src/proof/*.cc"
   "${CMAKE_SOURCE_DIR}/src/getopt/*.cc"
   "${CMAKE_SOURCE_DIR}/src/misc/*.cc"
 )
@@ -134,6 +135,16 @@ add_executable(ltl2snf "${CMAKE_SOURCE_DIR}/src/tools/ltl2snf.cc")
 target_link_libraries(ltl2snf PRIVATE trp_ltl)
 target_compile_options(ltl2snf PRIVATE -Wall)
 set_target_properties(ltl2snf PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/bin"
+  RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_SOURCE_DIR}/bin/debug"
+  RUNTIME_OUTPUT_DIRECTORY_PROFILE "${CMAKE_SOURCE_DIR}/bin/profile"
+)
+
+# The checker of the proofs and models (--proof=FILE). It is independent of the
+# prover: one file, nothing linked to it.
+add_executable(trp_check "${CMAKE_SOURCE_DIR}/src/tools/trp_check.cc")
+target_compile_options(trp_check PRIVATE -Wall -Wextra)
+set_target_properties(trp_check PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/bin"
   RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_SOURCE_DIR}/bin/debug"
   RUNTIME_OUTPUT_DIRECTORY_PROFILE "${CMAKE_SOURCE_DIR}/bin/profile"

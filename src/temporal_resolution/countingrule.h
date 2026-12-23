@@ -145,6 +145,10 @@ namespace TemporalProver
         const std::string&
         getInfo() const { return myInfo; }
 
+        // after a success: the certificate, for the proof
+        const Proofs::Counting&
+        getProof() const { return myProof; }
+
         const CountingStatistics&
         getStatistics() const { return myStats; }
 
@@ -189,6 +193,7 @@ namespace TemporalProver
         Rule myRule;
         CountingStatistics myStats;
         std::string myInfo;
+        Proofs::Counting myProof;
 
         // set by prepare: the goals (l_j, w_j), the eventuality clauses
         // (own waiting literals only), and for the certificate the names of
@@ -364,7 +369,10 @@ namespace TemporalProver
         myStats.eventualities = goals.size();
         myStats.propositions = static_cast<unsigned long>(n);
         for (const Proposition& p : myRule.myPropositions)
+        {
             myNames.push_back(p.getName());
+            myProof.propositions.push_back(static_cast<Proofs::Lit>(p.getId()));
+        }
         myPrefix = "cnt";
         while (PropositionalProver::GenericSymbol::isKnown(myPrefix + "_q"))
             myPrefix += "_";
@@ -548,6 +556,16 @@ namespace TemporalProver
             }
             info << ")";
             myInfo = info.str();
+            myProof.own = own;
+            myProof.rounds = R;
+            myProof.goals.assign(goals.begin(), goals.end());
+            myProof.premises.assign(premises.begin(), premises.end());
+            for (const Cube& cube : invariant)
+            {
+                std::vector<int> clause;
+                for (PLit p : cube) clause.push_back(-p);
+                myProof.invariant.push_back(clause);
+            }
             if (!certificateFile.empty())
                 writeCertificate(certificateFile, k, goals, eventualities, clauses, premises, invariant);
         }

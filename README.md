@@ -49,6 +49,24 @@ certificate, which `tools/check_counting.py --input clauses.trp FILE` checks
 independently against the input. For answers by resolution only, use
 `--counting=off`.
 
+### Proofs and models
+
+`--proof=FILE` writes the reason for the answer: a refutation if the input is
+unsatisfiable, a model if it is satisfiable. `trp_check`, a program of its own
+that shares no code with the prover, checks it against the input:
+
+```sh
+trp++ --proof=clauses.proof clauses.trp
+trp_check clauses.trp clauses.proof      # VERIFIED Unsatisfiable, or Satisfiable
+```
+
+For an LTL formula, give `trp_check` its clauses, the output of
+`ltl2snf -r -s`. Without the option nothing is recorded; with it, the search is
+hardly slower. If the answer is found but its proof cannot be written, `trp++`
+says so and its exit status is 4. The format is described in
+[doc/proof_format.md](doc/proof_format.md), how the proofs are made in
+[doc/proofs.md](doc/proofs.md).
+
 `trp++ --help` lists all options.
 
 ## Build Prerequisites

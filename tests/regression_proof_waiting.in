@@ -1,0 +1,20 @@
+; Its proof has an invariant with a waiting literal that occurs nowhere before
+; (--no-lasso --counting=late --loop-search=frames --induction --loop-conclusion=single -p)
+and([
+or([not d,a]),
+or([not b,a]),
+always(or([d,a,a])),
+always(or([not c,not c,e])),
+always(or([not e,not b])),
+always(or([not e,not b])),
+always(or([d,next(b),next(not b)])),
+always(or([next(c)])),
+always(or([d,next(not a),next(not b)])),
+always(or([next(not a)])),
+always(or([next(not c),next(d)])),
+always(or([not a,e,next(not c)])),
+always(or([not d,e,next(not a),next(not a)])),
+always(or([sometime(not e)])),
+always(or([a,b,sometime(e)])),
+always(or([sometime(not b)]))
+]).

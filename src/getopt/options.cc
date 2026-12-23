@@ -223,6 +223,14 @@ TRPPPOptions::TRPPPOptions(int argc, char** argv)
         reportFailure("--counting-max-rounds must be at least 1\n");
     }
     myCountingMaxRounds = static_cast<unsigned long>(args_info.counting_max_rounds_arg);
+    if(args_info.proof_given)
+    {
+        myProofFile = args_info.proof_arg;
+        if(myProofFile.empty())
+        {
+            reportFailure("--proof needs the name of a file\n");
+        }
+    }
     if(args_info.counting_certificate_given)
     {
         myCountingCertificate = args_info.counting_certificate_arg;

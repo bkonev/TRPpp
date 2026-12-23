@@ -29,6 +29,7 @@
 #include <unordered_map>
 #include <vector>
 #include <cadical.hpp>
+#include "proof/model.h"
 #include "misc/memoryguard.h"
 
 namespace TemporalProver
@@ -39,6 +40,7 @@ namespace TemporalProver
     struct LassoProblem
     {
         int propositions = 0;
+        std::vector<std::string> names;
         std::vector<std::vector<int>> initial;
         std::vector<std::vector<int>> universal;
         struct Step
@@ -72,6 +74,7 @@ namespace TemporalProver
             {
                 k = problem.propositions++;
                 index[id] = k;
+                problem.names.push_back(l.getProposition().getName());
             }
             else
             {
@@ -208,6 +211,10 @@ namespace TemporalProver
                 myThread.join();
         }
 
+        // after found has been called
+        const Proofs::Model&
+        getModel() const { return myModel; }
+
         // there is no model up to this length
         int
         getBound() const { return myBound; }
@@ -240,6 +247,7 @@ namespace TemporalProver
         };
 
         LassoProblem myProblem;
+        Proofs::Model myModel;
         int myMaxLength;
         long myMaxLiterals;
         MemoryGuard myMemory;
@@ -394,6 +402,12 @@ namespace TemporalProver
                 if (result == 10)
                 {
                     length = k;
+                    myModel.names = myProblem.names;
+                    for (const std::vector<int>& s : state)
+                    {
+                        myModel.states.push_back(std::vector<bool>());
+                        for (int v : s) myModel.states.back().push_back(solver.val(v) > 0);
+                    }
                     loop = 0;
                     for (int l = 0; l <= i; ++l)
                     {
@@ -403,6 +417,7 @@ namespace TemporalProver
                             break;
                         }
                     }
+                    myModel.loop = static_cast<size_t>(loop);
                     return true;
                 }
                 if (result != 20)

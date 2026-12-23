@@ -32,6 +32,7 @@
 #include <iostream>
 #include <utility>
 #include <iterator>
+#include "proof/log.h"
 #include <vector>
 #include "stl_tim/stl_tim.h"
 #include "misc/exception.h"
@@ -390,6 +391,10 @@ namespace Adaptors
         // delete such clauses, so they are tested against the universal
         // clauses of the main clause set, which loop search never changes.
         this->setCurrentState(adaptor);
+        if (Proofs::Log::current)
+        {
+            Proofs::Log::current->newLoopClauses();
+        }
 
         for(const_internal_rep_iterator i = adaptor.begin();
                 i != iend; ++i)
@@ -406,6 +411,10 @@ namespace Adaptors
                 make_sclause(emptyLiteralList,
                    literalList, Provenance(Provenance::loopUniversal, (*i)->getId()));
                 this->toFirst(tmpSClause.getInternalRep());
+                if (Proofs::Log::current)
+                {
+                    Proofs::Log::current->loopUniversal(tmpSClause.getId(), (*i)->getId());
+                }
             }
             if(isStep(*i) && !adaptor.get_first().universalSubsumes(**i))
             {
@@ -468,6 +477,10 @@ namespace Adaptors
         // (not a tautology)
         if(cp->isCorrect())
         {
+            if (Proofs::Log::current && getMode() == normal)
+            {
+                Proofs::Log::current->add(cp);
+            }
             this->internal_clause_collection_rep::push_back(cp);
         }
         // else, nothing to add..

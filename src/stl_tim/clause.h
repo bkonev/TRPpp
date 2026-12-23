@@ -143,6 +143,13 @@ namespace PropositionalProver
             return *begin();
         }
 
+        // an id that no clause has: those made before have smaller ones
+        static clauseid_t
+        reserveId()
+        {
+            return id_unused++;
+        }
+
         clauseid_t
         getId() const
         {

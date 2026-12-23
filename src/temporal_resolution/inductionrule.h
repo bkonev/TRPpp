@@ -33,6 +33,7 @@
 #include "misc/memoryguard.h"
 #include "interrupthandler.h"
 #include "stl_tim/attribute.h"
+#include "proof/log.h"
 
 namespace TemporalProver
 {
@@ -1398,6 +1399,18 @@ namespace TemporalProver
                 }
                 info << ")";
                 const clauseid_t note = Provenance::addNote(info.str());
+                if (Proofs::Log::current)
+                {
+                    Proofs::Induction record;
+                    for (const Cube& cube : blocked)
+                    {
+                        std::vector<Proofs::Lit> member;
+                        for (PLit p : cube) member.push_back(Proofs::toLit(toLiteral(-p)));
+                        record.members.push_back(member);
+                    }
+                    record.premises.assign(premises.begin(), premises.end());
+                    Proofs::Log::current->induction(note, record);
+                }
                 for (const Cube& cube : blocked)
                 {
                     typename ClauseSet::LiteralList clause;

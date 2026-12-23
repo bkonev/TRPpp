@@ -103,6 +103,11 @@ namespace TRIMs
                 {
                     return c.getInfo();
                 }
+                clauseid_t
+                getId() const
+                {
+                    return c.getId();
+                }
 
                 // simple output
                 std::ostream& 

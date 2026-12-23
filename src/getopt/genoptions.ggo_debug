@@ -27,6 +27,7 @@ option "counting" - "Apply the counting rule: prove by forward IC3 that no path 
 option "counting-budget" - "With --counting: seconds each application of the rule may spend (its final check may take as long again); no limit for --counting=thread unless given" int default="10" no
 option "counting-max-rounds" - "With --counting: the largest number of rounds R tried" int default="8" no
 option "counting-certificate" - "With --counting: write the certificate of a successful application to this file (checked by tools/check_counting.py); there is none if resolution answers first" string no
+option "proof" - "Write the reason for the answer to FILE: a refutation for Unsatisfiable, a model for Satisfiable. trp_check PROBLEM FILE checks it (doc/proof_format.md). Without this option nothing is recorded. If there is an answer but no proof can be written, the exit status is 4" string typestr="FILE" no
 option "no-lasso" - "Do not look for an ultimately periodic model with a SAT solver in a second thread (a build with CaDiCaL does so by default; the first answer wins)" flag off
 option "lasso-only" - "For testing: run only the lasso search, up to this length, and answer Satisfiable or Unknown; the options of the prover have no effect" int default="0" no
 option "time-limit"    - "Stops after this many seconds, printing the\n                                    statistics (and profile, if requested)" int no

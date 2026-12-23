@@ -46,13 +46,18 @@
 #include "interrupthandler.h"
 #include "getopt/options.h"
 #include "ltl/translate.h"
+#include <atomic>
+#include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <thread>
 #include "modules.h"
 #include "misc/tracer.h"
 #include "misc/exception.h"
+#include "proof/log.h"
+#include "proof/writer.h"
 
 
 using namespace TRIMs;
@@ -84,6 +89,42 @@ timeLimitWhileReading(int)
     _exit(3);
 }
 
+// After "Satisfiable" by saturation with --proof, several threads look for a
+// model; the first one writes it and ends the program.
+namespace ModelWanted
+{
+    enum Who { nobody, anyone };
+
+    static std::atomic<int>&
+    byWhom()
+    {
+        static std::atomic<int> who(nobody);
+        return who;
+    }
+
+    static std::atomic_flag taken = ATOMIC_FLAG_INIT;
+
+    static void
+    write(const Proofs::Log& log, const Proofs::Model& model, const std::string& file, bool quiet)
+    {
+        if (taken.test_and_set())
+            SignalHandling::waitForTheEnd();
+        const int status = Proofs::report("Model", "states", file, quiet, [&]() {
+                    return Proofs::writeModel(log, model, file);
+                });
+        std::cout.flush();
+        std::_Exit(status);
+    }
+
+    static int
+    fail(const std::string& file, const std::string& why)
+    {
+        if (taken.test_and_set())
+            SignalHandling::waitForTheEnd();
+        return Proofs::report("Model", "states", file, true, [&why]() -> unsigned long { throw Proofs::Failure(why); });
+    }
+}
+
 int main(int argc, char **argv)
 {
     Timer timer;
@@ -99,10 +140,30 @@ int main(int argc, char **argv)
     //
     ClauseSet::InitiateStatic();
 
+    // for the proof (--proof), also when the input is refuted at once
+    std::string proofFile;
+    bool quiet = false;
+    Proofs::Log proofLog;
+
     try 
     {
         // parse command line options
         TRPPPOptions cmdOptions(argc, argv);
+        proofFile = cmdOptions.getProofFile();
+        quiet = cmdOptions.isQuiet();
+        if (!proofFile.empty())
+        {
+            try
+            {
+                Proofs::prepareFile(proofFile);
+            }
+            catch (const Proofs::Failure& e)
+            {
+                std::cerr << "--proof: " << e.what() << std::endl;
+                return 1;
+            }
+            Proofs::Log::current = &proofLog;
+        }
 
         // the time limit covers everything from here on
         if (cmdOptions.getTimeLimit())
@@ -206,6 +267,11 @@ int main(int argc, char **argv)
         Profiling::counters().printStatistics = !cmdOptions.isQuiet();
         Profiling::counters().timeLimit = cmdOptions.getTimeLimit();
 
+        if (Proofs::Log::current)
+        {
+            proofLog.start(clauseSet);
+        }
+
         // call the prover
         timer.start();
 #ifdef TRP_HAVE_CADICAL
@@ -236,19 +302,27 @@ int main(int argc, char **argv)
                     << (!found && only.isFull() ? " (stopped at its memory limit)" : "")
                     << std::endl;
             }
+            if (found && !proofFile.empty())
+                return Proofs::report("Model", "states", proofFile, quiet, [&]() {
+                            return Proofs::writeModel(proofLog, only.getModel(), proofFile);
+                        });
             return 0;
         }
         if (cmdOptions.isLasso())
         {
             lasso.reset(new TemporalProver::LassoSearch(
                         TemporalProver::makeLassoProblem(clauseSet)));
-            const bool quiet = cmdOptions.isQuiet();
             const bool profile = cmdOptions.isProfile();
             const auto start = std::chrono::steady_clock::now();
-            lasso->start([quiet, profile, start](int length, int loop)
+            const TemporalProver::LassoSearch* const search = lasso.get();
+            lasso->start([quiet, profile, start, search, proofFile, &proofLog](int length, int loop)
                 {
                     if (SignalHandling::answered().test_and_set())
                     {
+                        // For a proof, a model is still wanted if the
+                        // prover has said "Satisfiable" after saturation
+                        if (!proofFile.empty() && ModelWanted::byWhom() == ModelWanted::anyone)
+                            ModelWanted::write(proofLog, search->getModel(), proofFile, quiet);
                         return;
                     }
                     const double seconds = std::chrono::duration<double>(
@@ -266,7 +340,11 @@ int main(int argc, char **argv)
                         std::cout << "Profile: lasso-length " << length << std::endl;
                     }
                     std::cout.flush();
-                    std::_Exit(0);
+                    if (proofFile.empty())
+                        std::_Exit(0);
+                    std::_Exit(Proofs::report("Model", "states", proofFile, quiet, [&]() {
+                                return Proofs::writeModel(proofLog, search->getModel(), proofFile);
+                            }));
                 });
         }
 #endif
@@ -277,13 +355,19 @@ int main(int argc, char **argv)
             // the lasso search or the counting thread is reporting
             SignalHandling::waitForTheEnd();
         }
-        if (lasso)
+        const bool modelNeeded = !result && !proofFile.empty();
+        if (!modelNeeded)
         {
-            lasso->stop();
+            if (lasso)
+            {
+                lasso->stop();
+            }
+            alarm(0);
         }
         prover.stopThreads();
-#endif
+#else
         alarm(0);
+#endif
         timer.stop();
     
         std::cout << (result?"Unsatisfiable":"Satisfiable") << std::endl;     
@@ -316,6 +400,41 @@ int main(int argc, char **argv)
             std::cout << std::endl;
         }
         // end dumping
+        if (!proofFile.empty())
+        {
+            if (result)
+                return Proofs::report("Proof", "steps", proofFile, quiet, [&]() {
+                            return Proofs::writeRefutation(proofLog, proofFile);
+                        });
+            // Saturation gives an answer, but no model. Two searches for one: the
+            // lasso search goes on, and this thread builds one from the
+            // saturated clause set. The time limit counts for both.
+            std::cout.flush();
+            ModelWanted::byWhom() = ModelWanted::anyone;
+            std::string failure;
+            try
+            {
+                std::vector<Proofs::RawClause> saturated;
+                for (ClauseSet::const_iterator i = prover.getClauseSet().begin();
+                        i != prover.getClauseSet().end(); ++i)
+                    saturated.push_back(Proofs::toRaw(**i));
+                const Proofs::Model model = Proofs::modelFromSaturation(proofLog, saturated,
+                        []() { return SignalHandling::pendingSignal() != 0; });
+                ModelWanted::write(proofLog, model, proofFile, quiet);
+            }
+            catch (const Proofs::Failure& e)
+            {
+                failure = e.what();
+            }
+#ifdef TRP_HAVE_CADICAL
+            while (lasso && !lasso->isFinished() && SignalHandling::pendingSignal() == 0)
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            // (it may have finished just before we wanted its model)
+            if (lasso && lasso->isFinished() && !lasso->getModel().states.empty())
+                ModelWanted::write(proofLog, lasso->getModel(), proofFile, quiet);
+#endif
+            return ModelWanted::fail(proofFile, failure);
+        }
         return 0;
         }
         else
@@ -337,6 +456,10 @@ int main(int argc, char **argv)
     {
         std::cout << ("Unsatisfiable") << std::endl;     
         std::cout << ("Empty clause in the input") << std::endl;     
+        if (!proofFile.empty())
+            return Proofs::report("Proof", "steps", proofFile, quiet, [&]() {
+                        return Proofs::writeEmptyInput(proofFile);
+                    });
     }
     catch (Exceptions::Exception &e)
     {

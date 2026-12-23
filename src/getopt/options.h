@@ -186,6 +186,9 @@ public:
     getCountingMaxRounds() const { return myCountingMaxRounds; }
     const std::string&
     getCountingCertificate() const { return myCountingCertificate; }
+    // where to write the proof or model; "" for nowhere
+    const std::string&
+    getProofFile() const { return myProofFile; }
 
     // look for a lasso model with a SAT solver in a second thread (on by
     // default in a build with CaDiCaL; off with --no-lasso, and with
@@ -300,6 +303,8 @@ private:
 
     std::string
     myCountingCertificate;
+    std::string
+    myProofFile;
 
     int
     myLassoOnly;
