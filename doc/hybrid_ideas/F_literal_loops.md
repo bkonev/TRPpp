@@ -96,6 +96,12 @@ literals not seen in any state so far; when there is none, all that are left are
 is one unsatisfiable call, however many they are. Part 2 is needed: some loops are literal loops only when the
 literals that are false everywhere are known [measured].
 
+If part 2 has found that the goal l itself is false in every state, all waiting states together are a loop, and
+the conclusion is `not w or l`. There is nothing to search for: one call says whether there is a waiting state,
+and the conclusion is new if there is. So these goals are not subject to the limit on the effort. Before, the
+limit could run out while the search was busy with other goals. Codex (OpenAI) noticed this gap in an
+experiment with a more general loop rule, where the useful cases were those with an empty set of reasons.
+
 **Proofs** need nothing new in the format. The members of a literal loop are the clauses `not w or l or not p`,
 and a clause `not p` of part 2 is derived from universal and step clauses. As for all rules with a solver, the
 steps come from a second solver call when the proof is written.
@@ -261,6 +267,19 @@ take longer than 60 s, and so does `sejk-f_11_simp_a` (16 s before). The early c
 cause this: `kr-nlogn_1_simp_a` then takes 50 million resolvents instead of 19 million. Moving the augmentation
 alone changes nothing, and it is the same without part 2. Probably the goals are searched in a less lucky order;
 this has not been checked. `--early-loops=off` gives the old times back. A better order of the goals is **[open]**.
+
+**Goals that are false in every state** (section 3), against the version above without this, on all 13,525
+formulas with 10 s:
+
+| | Default: before | now | Resolution alone: before | now |
+|---|---|---|---|---|
+| Solved | 13,432 | 13,432 | 13,339 | 13,340 |
+| Formulas with fewer resolvents | | 30 | | 49 |
+| Time on these | 10.1 s | 5.2 s | 14.1 s | 4.8 s |
+
+No formula takes more resolvents and no answer differs. All but one of the formulas that gain are in the family
+`rcf` (the other is `robot_fault1`), and all were solved before. The one more that resolution alone solves is
+noise near the time limit.
 
 **The settings** matter little: first limits of 5,000 to 100,000 and factors of 2 to 8 between the levels were
 within the noise of each other on 291 problems.

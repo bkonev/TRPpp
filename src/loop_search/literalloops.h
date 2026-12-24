@@ -527,6 +527,26 @@ namespace TemporalProver
             ++myStats.quiet;
             return result;
         }
+        if (myImpossible.count(goal))
+        {
+            // No state has l, so all waiting states together are a loop and
+            // there is nothing to search for. This takes one call, so it is
+            // done even if the effort allowed is used up: is there a
+            // waiting state?
+            ++myStats.searches;
+            if (solve({xLit(waiting), -xLit(goal)}) == 10)
+            {
+                myMembers.push_back(LiteralList());
+                result.push_back(LiteralList());
+                ++myStats.found;
+                ++myStats.conclusions;
+            }
+            else
+            {
+                myQuiet[goal] = this->numberOfClauses();
+            }
+            return result;
+        }
         const unsigned long limit = allowed(resolvents);
         if (effort() >= limit)
         {

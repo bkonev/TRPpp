@@ -185,6 +185,15 @@ if [[ $cadical == yes ]]; then
     check "early loops off" 1 "$(count " rounds" $R --early-loops=off tests/waiting_loop.in)"
     check "literals false in every state" 2 "$(count "false in every state:" $R tests/impossible_literal.in)"
     check "only looked for early" "" "$(count "false in every state:" $R --early-loops=off tests/impossible_literal.in)"
+    # 300 goals that no state with a successor has, all needed: the effort
+    # allowed is used up before the early search has come to all of them
+    many=$(mktemp)
+    { echo "and([or([a0$(printf ', a%d' {1..299})])"
+      for i in {0..299}; do echo ", always(or([not a$i, sometime(g$i)])), always(or([not g$i, next(q)])), always(or([not g$i, next(not q)]))"; done
+      echo "])."; } > "$many"
+    check "no limit for goals that are false in every state" "Unsatisfiable 300 0" \
+        "$(first $R "$many") $(count literal-loops $R "$many") $(count " rounds" $R "$many")"
+    rm -f "$many"
     check "--early-loops without a value is on" \
         "$(plain --early-loops=on tests/loop_limit.in)" "$(plain --early-loops tests/loop_limit.in)"
     check "no early loops without literal loops" 0 "$(count literal-loops $R --literal-loops=off tests/waiting_loop.in)"

@@ -104,6 +104,11 @@ refused "a symbolic link to the input" "$dir/soft" "$dir/mine.in" "$dir/mine.in"
 refused "a hard link to the input" "$dir/hard" "$dir/mine.in" "$dir/mine.in"
 refused "the order file" "$dir/order" "$dir/order" -o "$dir/order" "$dir/mine.in"
 if [[ $cadical == yes ]]; then
+    # as in options_check.sh: the proof needs 300 loops of all waiting states
+    { echo "and([or([a0$(printf ', a%d' {1..299})])"
+      for i in {0..299}; do echo ", always(or([not a$i, sometime(g$i)])), always(or([not g$i, next(q)])), always(or([not g$i, next(not q)]))"; done
+      echo "])."; } > "$dir/many.in"
+    expect "goals that are false in every state" ok "$(one "$dir/many.in" "$dir/many" $R)"
     refused "the certificate, not there yet," "$dir/cert" "$dir/mine.in" \
         --counting=thread --counting-certificate="$dir/./cert" "$dir/mine.in"
     # two new names that may be one file: that depends on the file system.
