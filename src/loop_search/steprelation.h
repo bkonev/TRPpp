@@ -1,0 +1,278 @@
+/**************************************************************/
+/* ********************************************************** */
+/* *                                                        * */
+/* *  The step relation of a clause set in a SAT solver     * */
+/* *                                                        * */
+/* *  This program is free software; you can redistribute   * */
+/* *  it and/or modify it under the terms of the GNU        * */
+/* *  General Public License as published by the Free       * */
+/* *  Software Foundation; either version 2 of the License, * */
+/* *  or (at your option) any later version.                * */
+/* *                                                        * */
+/* ********************************************************** */
+/**************************************************************/
+#ifndef __STEPRELATION_H__
+#define __STEPRELATION_H__
+
+#ifdef TRP_HAVE_CADICAL
+
+#include <chrono>
+#include <cstdlib>
+#include <memory>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+#include <cadical.hpp>
+#include "interrupthandler.h"
+#include "stl_tim/attribute.h"
+
+namespace TemporalProver
+{
+    // The base of the loop searches that use a SAT solver (FrameSearch,
+    // LiteralLoops). One incremental CaDiCaL instance holds the two-slice
+    // relation T(x,y) of the clause set: every universal clause over x and
+    // over y, and now(c)(x) or next(c)(y) for every step clause c. The clause
+    // set only grows in the sense of doc/pdr/TRP_PDR_hybrid_proofs.tex,
+    // Lemma frameops(3) (a deleted clause is implied by the clauses that
+    // replace it), so clauses are only ever added to the solver.
+    template<typename ClauseSet>
+    class StepRelation
+    {
+    public:
+        typedef typename ClauseSet::Literal Literal;
+        typedef typename ClauseSet::Proposition Proposition;
+        typedef std::vector<Literal> LiteralList;
+
+        // gives the solver every clause of the clause set it has not seen
+        void
+        sync(const ClauseSet& clauseSet);
+
+    protected:
+        // A literal over the propositions known to the search: +(k+1) or
+        // -(k+1) for proposition number k
+        typedef int PLit;
+        // A state: +1 or -1 for every proposition
+        typedef std::vector<signed char> State;
+
+        struct Step
+        {
+            std::vector<PLit> now;
+            std::vector<PLit> next;
+        };
+
+        struct Terminator : public CaDiCaL::Terminator
+        {
+            bool terminate() override
+            {
+                return SignalHandling::pendingSignal() != 0;
+            }
+        };
+
+        std::unique_ptr<CaDiCaL::Solver> mySolver;
+        Terminator myTerminator;
+
+        std::unordered_map<long, int> myPropositionIndex;
+        std::vector<Proposition> myPropositions;
+        std::vector<int> myX;  // solver variable of each proposition at x
+        std::vector<int> myY;  // and at y
+        std::unordered_set<long> myAddedClauses;
+        std::vector<std::vector<PLit>> myUniversalClauses;
+        std::vector<Step> mySteps;
+
+        unsigned long mySolverCalls = 0;
+        double mySolverSeconds = 0;
+
+        StepRelation()
+        : mySolver(new CaDiCaL::Solver())
+        {
+            mySolver->connect_terminator(&myTerminator);
+        }
+
+        ~StepRelation()
+        {
+            mySolver->disconnect_terminator();
+        }
+
+        StepRelation(const StepRelation&) = delete;
+        StepRelation& operator=(const StepRelation&) = delete;
+
+        // the number of clauses in the solver: it grows with every change
+        size_t
+        numberOfClauses() const
+        {
+            return myUniversalClauses.size() + mySteps.size();
+        }
+
+        int
+        newVariable() { return mySolver->declare_one_more_variable(); }
+
+        PLit
+        toPLit(const Literal& literal);
+
+        Literal
+        toLiteral(PLit p) const
+        {
+            return Literal(myPropositions[std::abs(p) - 1], p > 0);
+        }
+
+        int xLit(PLit p) const { return p > 0 ? myX[p - 1] : -myX[-p - 1]; }
+        int yLit(PLit p) const { return p > 0 ? myY[p - 1] : -myY[-p - 1]; }
+
+        static bool
+        holds(PLit p, const State& s)
+        {
+            return (p > 0) == (s[std::abs(p) - 1] > 0);
+        }
+
+        // 10 (satisfiable) or 20. If there is a constraint, one of its
+        // literals must be true.
+        int
+        solve(const std::vector<int>& assumptions,
+                const std::vector<int>& constraint = std::vector<int>());
+
+        // the state that the last satisfiable call gives to x or y
+        // (stateAt(myX), stateAt(myY))
+        State
+        stateAt(const std::vector<int>& variables);
+    };
+
+    // IMPLEMENTATION
+
+    template<typename ClauseSet>
+    typename StepRelation<ClauseSet>::PLit
+    StepRelation<ClauseSet>::toPLit(const Literal& literal)
+    {
+        const long id = static_cast<long>(literal.getProposition().getId());
+        typename std::unordered_map<long, int>::const_iterator i =
+            myPropositionIndex.find(id);
+        int k;
+        if (i == myPropositionIndex.end())
+        {
+            k = static_cast<int>(myPropositions.size());
+            myPropositionIndex[id] = k;
+            myPropositions.push_back(literal.getProposition());
+            myX.push_back(newVariable());
+            myY.push_back(newVariable());
+        }
+        else
+        {
+            k = i->second;
+        }
+        return literal.isPositive() ? (k + 1) : -(k + 1);
+    }
+
+    template<typename ClauseSet>
+    void
+    StepRelation<ClauseSet>::sync(const ClauseSet& clauseSet)
+    {
+        for (typename ClauseSet::const_internal_rep_iterator i = clauseSet.begin();
+                i != clauseSet.end(); ++i)
+        {
+            const typename ClauseSet::internal_clause_rep& clause = *i;
+            if (clause->size() == 0)
+                continue;
+            if (!myAddedClauses.insert(static_cast<long>(clause->getId())).second)
+                continue;
+            bool universal = false;
+            bool step = false;
+            Step parts;
+            for (typename ClauseSet::clause_const_iterator j = clause->begin();
+                    j != clause->end(); ++j)
+            {
+                // Attribute::operator== depends on the inference mode, so
+                // compare the types
+                const PropositionalProver::Attribute::AttributeType a =
+                    j->getAttribute().getType();
+                if (a == PropositionalProver::Attribute::universal)
+                {
+                    universal = true;
+                    parts.now.push_back(toPLit(*j));
+                }
+                else if (a == PropositionalProver::Attribute::step_now)
+                {
+                    step = true;
+                    parts.now.push_back(toPLit(*j));
+                }
+                else if (a == PropositionalProver::Attribute::step_next)
+                {
+                    step = true;
+                    parts.next.push_back(toPLit(*j));
+                }
+                else
+                {
+                    // initial clauses play no part in loop search
+                    universal = step = false;
+                    break;
+                }
+            }
+            // a step clause whose next part is empty is universal (in
+            // normal mode TRP++ identifies step_now and universal)
+            if (step && parts.next.empty())
+            {
+                universal = true;
+                step = false;
+            }
+            if (universal)
+            {
+                for (PLit p : parts.now)
+                    mySolver->add(xLit(p));
+                mySolver->add(0);
+                for (PLit p : parts.now)
+                    mySolver->add(yLit(p));
+                mySolver->add(0);
+                myUniversalClauses.push_back(parts.now);
+            }
+            else if (step)
+            {
+                for (PLit p : parts.now)
+                    mySolver->add(xLit(p));
+                for (PLit p : parts.next)
+                    mySolver->add(yLit(p));
+                mySolver->add(0);
+                mySteps.push_back(parts);
+            }
+        }
+    }
+
+    template<typename ClauseSet>
+    int
+    StepRelation<ClauseSet>::solve(const std::vector<int>& assumptions,
+            const std::vector<int>& constraint)
+    {
+        while (true)
+        {
+            // the solver keeps neither for the next call
+            for (int c : constraint)
+                mySolver->constrain(c);
+            if (!constraint.empty())
+                mySolver->constrain(0);
+            for (int a : assumptions)
+                mySolver->assume(a);
+            ++mySolverCalls;
+            const std::chrono::steady_clock::time_point start =
+                std::chrono::steady_clock::now();
+            const int result = mySolver->solve();
+            mySolverSeconds += std::chrono::duration<double>(
+                    std::chrono::steady_clock::now() - start).count();
+            if (result == 10 || result == 20)
+                return result;
+            // interrupted (time limit or a signal): report it, then retry
+            SignalHandling::processPending();
+        }
+    }
+
+    template<typename ClauseSet>
+    typename StepRelation<ClauseSet>::State
+    StepRelation<ClauseSet>::stateAt(const std::vector<int>& variables)
+    {
+        State s(variables.size());
+        for (size_t k = 0; k < variables.size(); ++k)
+        {
+            s[k] = mySolver->val(variables[k]) > 0 ? 1 : -1;
+        }
+        return s;
+    }
+} // namespace TemporalProver
+
+#endif // TRP_HAVE_CADICAL
+#endif // __STEPRELATION_H__

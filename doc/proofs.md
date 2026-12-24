@@ -21,7 +21,7 @@ every clause, the rule and the parents, and print the ancestors of the empty
 clause. The recording is cheap, since the parents are known when a clause is
 made. But some of the steps of TRP++ have no two parents: a loop conclusion
 rests on a saturation of its own, and the clauses of the SAT-based rules
-(induction, counting, the frame search) come from solver calls.
+(induction, counting, the frame search, literal loops) come from solver calls.
 
 **Leave a trail, as SAT solvers do.** DRAT files list the clauses learned and
 leave it to the checker to find out why each follows. Writing is cheap, but

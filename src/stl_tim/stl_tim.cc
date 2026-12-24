@@ -253,6 +253,11 @@ namespace PropositionalProver
         while (passive.size())
         {
             SignalHandling::processPending();
+            if (myResolventLimit && myLimitedResolvents >= myResolventLimit)
+            {
+                myStopped = true;
+                return std::make_pair(false, anythingNew);
+            }
             // getting the next clause
 
             PClause current = passive.select();
@@ -322,6 +327,7 @@ namespace PropositionalProver
             // generating of new clauses...
             newlist.clear();
             active.resolve(current, newlist);
+            myLimitedResolvents += newlist.size();
 
             bool hasEmptyClause = false;
             for (size_t p = 0; p < newlist.size(); ++p)

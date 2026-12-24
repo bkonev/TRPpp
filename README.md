@@ -29,6 +29,8 @@ The defaults are the options that solved most formulas in our benchmarks:
 |---|---|---|
 | `--select-by` | `RR` | each round of loop searches starts after the eventuality that gave something new |
 | `--relevant-loops` | `candidates` | drops loop candidates that cannot give a new clause |
+| `--loop-limit` | `20000` | stops a breadth-first loop search after this many resolvents and turns to the next eventuality; the limit grows when no eventuality gives anything new, so no loop is missed; `0` for no limit |
+| `--literal-loops` | `on` (SAT-based) | before a breadth-first search, looks for a loop made of single literals; see [doc/hybrid_ideas/F_literal_loops.md](doc/hybrid_ideas/F_literal_loops.md) for both |
 | `--induction-candidates` | `on` (SAT-based) | adds invariants of the initial states before the first saturation |
 | `--induction-aug` | `pending` (SAT-based) | adds invariants before the first loop search |
 | `--ordering` | `product` | numbers the propositions so that those that take part in few inferences are resolved upon first; see [doc/ordering.md](doc/ordering.md) |
@@ -39,7 +41,7 @@ The SAT-based ones need a build with [CaDiCaL](#cadical); without it they are
 off. To search as TRP++ did before these options:
 
 ```sh
-trp++ --no-lasso --counting=off --select-by=DFS --induction-candidates=off --induction-aug=off --relevant-loops=off --ordering=input clauses.trp
+trp++ --no-lasso --counting=off --select-by=DFS --induction-candidates=off --induction-aug=off --relevant-loops=off --ordering=input --loop-limit=0 --literal-loops=off clauses.trp
 ```
 
 The threads run next to resolution, and the first answer wins. The counting rule

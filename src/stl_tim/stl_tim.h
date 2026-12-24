@@ -110,6 +110,10 @@ namespace PropositionalProver
         static std::string
         archiveKey(const PClause& clause);
 #endif // DEBUG
+        // see setResolventLimit
+        unsigned long myResolventLimit = 0;
+        unsigned long myLimitedResolvents = 0;
+        bool myStopped = false;
     public:
         // this is a way to say to the inference machine what and how to do
         struct Flags
@@ -258,6 +262,20 @@ namespace PropositionalProver
         // saturate the set of clauses..
         std::pair<bool, bool>
         saturate(const Flags& f = Flags());
+
+        // From now on, saturate() ends early when it has generated this
+        // many resolvents since this call (0: no limit); isStopped() then
+        // tells. Only for a clause set that is rolled back afterwards.
+        void
+        setResolventLimit(unsigned long limit)
+        {
+            myResolventLimit = limit;
+            myLimitedResolvents = 0;
+            myStopped = false;
+        }
+
+        bool
+        isStopped() const { return myStopped; }
         // dump kept information
         std::ostream& dump(std::ostream& os) const;
 

@@ -294,6 +294,41 @@ TRPPPOptions::TRPPPOptions(int argc, char** argv)
         }
     }
 
+    // as for the frame search: a literal loop is only looked for if it has
+    // a new conclusion not w_l or l or not p
+    const bool singleConclusion = (myLoopConclusion == LoopConclusion::single
+            || myLoopConclusion == LoopConclusion::both);
+#ifdef TRP_HAVE_CADICAL
+    myLiteralLoops = singleConclusion;
+#else
+    myLiteralLoops = false;
+#endif
+    if(args_info.literal_loops_given)
+    {
+        // without a value: on
+        const std::string value(args_info.literal_loops_arg ? args_info.literal_loops_arg : "on");
+        if(value != "on" && value != "off")
+        {
+            reportFailure("Illegal value for the \"literal-loops\" option: " + value + "\n");
+        }
+        myLiteralLoops = (value == "on");
+#ifndef TRP_HAVE_CADICAL
+        if(myLiteralLoops)
+        {
+            reportFailure("--literal-loops needs a TRP++ built with CaDiCaL\n");
+        }
+#endif
+        if(myLiteralLoops && !singleConclusion)
+        {
+            reportFailure("--literal-loops needs --loop-conclusion=single or both\n");
+        }
+    }
+    if(args_info.loop_limit_arg < 0)
+    {
+        reportFailure("--loop-limit must not be negative\n");
+    }
+    myLoopLimit = static_cast<unsigned long>(args_info.loop_limit_arg);
+
     std::string relevantLoops("candidates");
     if(args_info.relevant_loops_given)
     {

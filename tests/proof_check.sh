@@ -59,6 +59,7 @@ R="--no-lasso --counting=off"
 sets=("" "$R" "--loop-conclusion=dfk $R" "$R --FSR"
       "$R --loop-conclusion=pair --relevant-loops=off" "$R --loop-conclusion=both"
       "$R --relevant-loops=lhs" "$R --ordering=degree"
+      "$R --loop-limit=1" "$R --loop-limit=5 --literal-loops=off --relevant-loops=lhs"
       "$R --select-by=DFS --induction-candidates=off --induction-aug=off --ordering=input")
 if [[ $cadical == yes ]]; then
     sets+=("$R --induction" "$R --loop-search=frames"

@@ -207,6 +207,17 @@ public:
     int
     getLassoOnly() const { return myLassoOnly; }
 
+    // --literal-loops: before the breadth-first search for a goal, look for
+    // a loop made of single literals (LiteralLoops); needs CaDiCaL
+    bool
+    isLiteralLoops() const { return myLiteralLoops; }
+
+    // --loop-limit: breadth-first searches are stopped after this many
+    // resolvents, and run again with more when no goal gives anything new
+    // (LoopSchedule); 0 means no limit
+    unsigned long
+    getLoopLimit() const { return myLoopLimit; }
+
     // relevant states per call of the frame search before it gives the
     // goal to breadth-first search for the round; 0 means no limit
     unsigned long
@@ -322,6 +333,12 @@ private:
 
     unsigned long
     myFramesMaxK;
+
+    bool
+    myLiteralLoops;
+
+    unsigned long
+    myLoopLimit;
 
     unsigned int
     myTimeLimit;

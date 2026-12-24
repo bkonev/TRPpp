@@ -45,6 +45,8 @@ namespace Profiling
         unsigned long loopClauses;          // clauses in the found loops
         unsigned long maxLoopClauses;
         unsigned long loopSearchResolvents; // resolvents generated in loop search
+        unsigned long stoppedLoopSearches = 0;  // at their limit (schedule.h)
+        unsigned long literalLoops = 0;     // used; not among the loop searches
         // --relevant-loops (see loop_search/loopsearch.h); with "count"
         // the numbers say what "candidates" would do at that point
         bool relevantLoops = false;                 // print the counters below
@@ -168,6 +170,8 @@ namespace Profiling
         os << "Profile: rounds " << c.rounds << std::endl;
         os << "Profile: loop-searches " << c.loopSearches << std::endl;
         os << "Profile: successful-loop-searches " << c.successfulLoopSearches << std::endl;
+        os << "Profile: stopped-loop-searches " << c.stoppedLoopSearches << std::endl;
+        os << "Profile: literal-loops " << c.literalLoops << std::endl;
         os << "Profile: loop-iterations " << c.loopIterations << std::endl;
         os << "Profile: max-loop-iterations " << c.maxLoopIterations << std::endl;
         os << "Profile: loop-clauses " << c.loopClauses << std::endl;

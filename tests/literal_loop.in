@@ -1,0 +1,15 @@
+% A loop made of single literals: every step from a state with a, b, c or d
+% leads to a state with a, b, c or d, and p holds in none of them. No smaller
+% set of these literals is a loop.
+and([
+or([a, b]),
+always(or([not a, next(b), next(c)])),
+always(or([not b, next(c), next(d)])),
+always(or([not c, next(a), next(d)])),
+always(or([not d, next(a), next(b)])),
+always(or([not a, not p])),
+always(or([not b, not p])),
+always(or([not c, not p])),
+always(or([not d, not p])),
+always(or([sometime(p)]))
+]).

@@ -23,12 +23,9 @@
 #include <iostream>
 #include <map>
 #include <memory>
-#include <unordered_map>
-#include <unordered_set>
 #include <vector>
-#include <cadical.hpp>
 #include "interrupthandler.h"
-#include "stl_tim/attribute.h"
+#include "steprelation.h"
 
 namespace TemporalProver
 {
@@ -45,7 +42,6 @@ namespace TemporalProver
         unsigned long learnedCubes = 0;   // cubes learned from cores
         unsigned long pushedCubes = 0;    // cubes pushed one level up
         unsigned long infinityCubes = 0;  // cubes moved to the top frame
-        unsigned long solverCalls = 0;
         unsigned long sourceQueries = 0;
         unsigned long blockQueries = 0;
         unsigned long pushQueries = 0;
@@ -56,17 +52,12 @@ namespace TemporalProver
         unsigned long finalK[2][6] = {{0}};
         unsigned long droppedLiterals = 0;
         unsigned long maxLevel = 0;       // highest k reached by Loop
-        unsigned long clausesAdded = 0;   // database clauses given to the solver
-        double solverSeconds = 0;
     };
 
     // The search of Section 6 of the note, for every goal (eventuality
-    // literal) l at once. One incremental CaDiCaL instance holds the
-    // two-slice relation T_A(x,y) of the database: every universal clause
-    // over x and over y, and now(c)(x) or next(c)(y) for every step clause c.
-    // The database only grows in the sense of Lemma frameops(3) (a deleted
-    // clause is implied by the clauses that replace it), so clauses are only
-    // ever added to the solver, and frames are kept between calls and rounds.
+    // literal) l at once, on the two-slice relation T_A(x,y) of the database
+    // (StepRelation). The database only grows in the sense of Lemma
+    // frameops(3), so frames are kept between calls and rounds.
     //
     // A frame cube a at level j for the goal l is the solver clause
     //   l(y) or not a(y) or not act(l,j),
@@ -74,29 +65,30 @@ namespace TemporalProver
     // frame ("infinity") holds cubes known to be certificates: they stay
     // certificates while the database grows.
     template<typename ClauseSet>
-    class FrameSearch
+    class FrameSearch : private StepRelation<ClauseSet>
     {
+        typedef StepRelation<ClauseSet> Relation;
     public:
-        typedef typename ClauseSet::Literal Literal;
-        typedef typename ClauseSet::Proposition Proposition;
-        typedef std::vector<Literal> LiteralList;
+        typedef typename Relation::Literal Literal;
+        typedef typename Relation::LiteralList LiteralList;
 
         // maxK caps k in Loop (0: no cap); a call of goal that would go
         // beyond it stops as if its budget had run out
         explicit FrameSearch(size_t maxK = 0)
-        : mySolver(new CaDiCaL::Solver()), myMaxK(maxK)
-        {
-            mySolver->connect_terminator(&myTerminator);
-        }
-
-        ~FrameSearch()
-        {
-            mySolver->disconnect_terminator();
-        }
+        : myMaxK(maxK)
+        { }
 
         // gives the solver every clause of the clause set it has not seen
         void
-        sync(const ClauseSet& clauseSet);
+        sync(const ClauseSet& clauseSet)
+        {
+            const size_t before = this->numberOfClauses();
+            Relation::sync(clauseSet);
+            if (this->numberOfClauses() != before)
+            {
+                myDatabaseChanged = ++myClock;
+            }
+        }
 
         // Goal(A, l) of the note, for the eventuality literal l and its
         // augmentation literal w. Returns the certificates found, each as
@@ -131,19 +123,25 @@ namespace TemporalProver
         outputStatistics(std::ostream& os) const;
 
     private:
-        // A literal over the propositions known to the search: +(k+1) or
-        // -(k+1) for proposition number k
-        typedef int PLit;
+        typedef typename Relation::PLit PLit;
+        typedef typename Relation::State State;
+        typedef typename Relation::Step Step;
         // A cube: sorted literals
         typedef std::vector<PLit> Cube;
-        // A state: +1 or -1 for every proposition
-        typedef std::vector<signed char> State;
 
-        struct Step
-        {
-            std::vector<PLit> now;
-            std::vector<PLit> next;
-        };
+        using Relation::mySolver;
+        using Relation::myPropositions;
+        using Relation::myX;
+        using Relation::myY;
+        using Relation::mySteps;
+        using Relation::newVariable;
+        using Relation::toPLit;
+        using Relation::toLiteral;
+        using Relation::xLit;
+        using Relation::yLit;
+        using Relation::holds;
+        using Relation::solve;
+        using Relation::stateAt;
 
         struct Frames
         {
@@ -163,27 +161,10 @@ namespace TemporalProver
             std::vector<std::map<Cube, unsigned long>> lastFailed;
         };
 
-        struct Terminator : public CaDiCaL::Terminator
-        {
-            bool terminate() override
-            {
-                return SignalHandling::pendingSignal() != 0;
-            }
-        };
-
         enum class BlockResult { reaches, blocked };
 
-        std::unique_ptr<CaDiCaL::Solver> mySolver;
         size_t myMaxK;
-        Terminator myTerminator;
         FrameSearchStatistics myStats;
-
-        std::unordered_map<long, int> myPropositionIndex;
-        std::vector<Proposition> myPropositions;
-        std::vector<int> myX;  // solver variable of each proposition at x
-        std::vector<int> myY;  // and at y
-        std::unordered_set<long> myAddedClauses;
-        std::vector<Step> mySteps;
         std::map<PLit, Frames> myFrames;
 
         unsigned long myClock = 0;
@@ -193,27 +174,6 @@ namespace TemporalProver
         std::vector<Cube> myGood;
         int myCallAct = 0;
 
-
-        int
-        newVariable() { return mySolver->declare_one_more_variable(); }
-
-        PLit
-        toPLit(const Literal& literal);
-
-        Literal
-        toLiteral(PLit p) const
-        {
-            return Literal(myPropositions[std::abs(p) - 1], p > 0);
-        }
-
-        int xLit(PLit p) const { return p > 0 ? myX[p - 1] : -myX[-p - 1]; }
-        int yLit(PLit p) const { return p > 0 ? myY[p - 1] : -myY[-p - 1]; }
-
-        static bool
-        holds(PLit p, const State& s)
-        {
-            return (p > 0) == (s[std::abs(p) - 1] > 0);
-        }
 
         static bool
         holds(const Cube& cube, const State& s)
@@ -232,12 +192,6 @@ namespace TemporalProver
         {
             return std::includes(b.begin(), b.end(), a.begin(), a.end());
         }
-
-        int
-        solve(const std::vector<int>& assumptions);
-
-        State
-        stateAt(const std::vector<int>& variables);
 
         Cube
         stateCube(const State& s) const
@@ -319,140 +273,6 @@ namespace TemporalProver
     };
 
     // IMPLEMENTATION
-
-    template<typename ClauseSet>
-    typename FrameSearch<ClauseSet>::PLit
-    FrameSearch<ClauseSet>::toPLit(const Literal& literal)
-    {
-        const long id = static_cast<long>(literal.getProposition().getId());
-        typename std::unordered_map<long, int>::const_iterator i =
-            myPropositionIndex.find(id);
-        int k;
-        if (i == myPropositionIndex.end())
-        {
-            k = static_cast<int>(myPropositions.size());
-            myPropositionIndex[id] = k;
-            myPropositions.push_back(literal.getProposition());
-            myX.push_back(newVariable());
-            myY.push_back(newVariable());
-        }
-        else
-        {
-            k = i->second;
-        }
-        return literal.isPositive() ? (k + 1) : -(k + 1);
-    }
-
-    template<typename ClauseSet>
-    void
-    FrameSearch<ClauseSet>::sync(const ClauseSet& clauseSet)
-    {
-        for (typename ClauseSet::const_internal_rep_iterator i = clauseSet.begin();
-                i != clauseSet.end(); ++i)
-        {
-            const typename ClauseSet::internal_clause_rep& clause = *i;
-            if (clause->size() == 0)
-                continue;
-            if (!myAddedClauses.insert(static_cast<long>(clause->getId())).second)
-                continue;
-            bool universal = false;
-            bool step = false;
-            Step parts;
-            for (typename ClauseSet::clause_const_iterator j = clause->begin();
-                    j != clause->end(); ++j)
-            {
-                // Attribute::operator== depends on the inference mode, so
-                // compare the types
-                const PropositionalProver::Attribute::AttributeType a =
-                    j->getAttribute().getType();
-                if (a == PropositionalProver::Attribute::universal)
-                {
-                    universal = true;
-                    parts.now.push_back(toPLit(*j));
-                }
-                else if (a == PropositionalProver::Attribute::step_now)
-                {
-                    step = true;
-                    parts.now.push_back(toPLit(*j));
-                }
-                else if (a == PropositionalProver::Attribute::step_next)
-                {
-                    step = true;
-                    parts.next.push_back(toPLit(*j));
-                }
-                else
-                {
-                    // initial clauses play no part in loop search
-                    universal = step = false;
-                    break;
-                }
-            }
-            // a step clause whose next part is empty is universal (in
-            // normal mode TRP++ identifies step_now and universal)
-            if (step && parts.next.empty())
-            {
-                universal = true;
-                step = false;
-            }
-            if (universal)
-            {
-                for (PLit p : parts.now)
-                    mySolver->add(xLit(p));
-                mySolver->add(0);
-                for (PLit p : parts.now)
-                    mySolver->add(yLit(p));
-                mySolver->add(0);
-                ++myStats.clausesAdded;
-            }
-            else if (step)
-            {
-                for (PLit p : parts.now)
-                    mySolver->add(xLit(p));
-                for (PLit p : parts.next)
-                    mySolver->add(yLit(p));
-                mySolver->add(0);
-                mySteps.push_back(parts);
-                ++myStats.clausesAdded;
-            }
-            if (universal || step)
-            {
-                myDatabaseChanged = ++myClock;
-            }
-        }
-    }
-
-    template<typename ClauseSet>
-    int
-    FrameSearch<ClauseSet>::solve(const std::vector<int>& assumptions)
-    {
-        while (true)
-        {
-            for (int a : assumptions)
-                mySolver->assume(a);
-            ++myStats.solverCalls;
-            const std::chrono::steady_clock::time_point start =
-                std::chrono::steady_clock::now();
-            const int result = mySolver->solve();
-            myStats.solverSeconds += std::chrono::duration<double>(
-                    std::chrono::steady_clock::now() - start).count();
-            if (result == 10 || result == 20)
-                return result;
-            // interrupted (time limit or a signal): report it, then retry
-            SignalHandling::processPending();
-        }
-    }
-
-    template<typename ClauseSet>
-    typename FrameSearch<ClauseSet>::State
-    FrameSearch<ClauseSet>::stateAt(const std::vector<int>& variables)
-    {
-        State s(variables.size());
-        for (size_t k = 0; k < variables.size(); ++k)
-        {
-            s[k] = mySolver->val(variables[k]) > 0 ? 1 : -1;
-        }
-        return s;
-    }
 
     template<typename ClauseSet>
     typename FrameSearch<ClauseSet>::Cube
@@ -1021,14 +841,14 @@ namespace TemporalProver
 
            << "; kept " << cubes << " in " << levels << " levels and "
            << infinity << " at the top; max k " << myStats.maxLevel << "\n";
-        os << "Frame search: solver calls " << myStats.solverCalls
+        os << "Frame search: solver calls " << this->mySolverCalls
            << " (source " << myStats.sourceQueries
            << ", block " << myStats.blockQueries
            << ", push " << myStats.pushQueries
            << ", generalize " << myStats.generalizeQueries
            << ")"
-           << ", solver time " << myStats.solverSeconds << "s"
-           << ", database clauses " << myStats.clausesAdded << "\n";
+           << ", solver time " << this->mySolverSeconds << "s"
+           << ", database clauses " << this->numberOfClauses() << "\n";
         os << "Frame search: final k (1,2,3,4-7,8-15,16+) certificate";
         for (int b = 0; b < 6; ++b) os << " " << myStats.finalK[0][b];
         os << ", reaches";

@@ -202,19 +202,20 @@ if(TRP_EXTRA_INCLUDE_DIR)
 endif()
 
 # CaDiCaL 3 (recommended): needed for the lasso search, the induction and
-# counting rules and --loop-search=frames. Set CMAKE_PREFIX_PATH to the folder it is installed
-# in (or CADICAL_INCLUDE_DIR and CADICAL_LIBRARY to its two files), or
-# TRP_WITH_CADICAL=OFF to build without it and without a warning.
-option(TRP_WITH_CADICAL "Use CaDiCaL (lasso search, induction, counting, frames) if it is found" ON)
+# counting rules, literal loops and --loop-search=frames. Set
+# CMAKE_PREFIX_PATH to the folder it is installed in (or CADICAL_INCLUDE_DIR
+# and CADICAL_LIBRARY to its two files), or TRP_WITH_CADICAL=OFF to build
+# without it and without a warning.
+option(TRP_WITH_CADICAL "Use CaDiCaL (lasso search, induction, counting, literal loops, frames) if it is found" ON)
 if(TRP_WITH_CADICAL)
   find_path(CADICAL_INCLUDE_DIR cadical.hpp)
   find_library(CADICAL_LIBRARY cadical)
   if(CADICAL_INCLUDE_DIR AND CADICAL_LIBRARY)
     # the headers of older versions lack these functions
     file(STRINGS "${CADICAL_INCLUDE_DIR}/cadical.hpp" _TRP_CADICAL_API
-      REGEX "int declare_more_variables|int declare_one_more_variable|void constrain")
+      REGEX "int declare_more_variables|int declare_one_more_variable|void constrain|int64_t get_statistic_value")
     list(LENGTH _TRP_CADICAL_API _TRP_CADICAL_API_COUNT)
-    if(_TRP_CADICAL_API_COUNT LESS 3)
+    if(_TRP_CADICAL_API_COUNT LESS 4)
       set(_TRP_CADICAL_PROBLEM "${CADICAL_LIBRARY} is too old")
       set(_TRP_CADICAL_OK FALSE)
     else()

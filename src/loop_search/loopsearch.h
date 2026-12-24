@@ -165,9 +165,18 @@ namespace TemporalProver
         // restored afterwards.
         LoopList(ClauseSet&, const Literal&, const TRPPPOptions& );
 
-        // returns true, if a loop was found
+        // returns true, if a loop was found. The search stops after this
+        // many resolvents (0: no limit): then the result is false and
+        // wasStopped() is true, and another call goes on from the last
+        // complete iteration, if the clause set is still the same
         bool 
-        search();
+        search(unsigned long limit = 0);
+
+        bool
+        wasStopped() const
+        {
+            return myStopped;
+        }
 
         // true, if loop was found (thus, it is possible to check later)
         bool 
@@ -219,6 +228,7 @@ namespace TemporalProver
         ClauseSet& myClauseSet;
         Literal myLiteral;
         bool myLoopFound;
+        bool myStopped = false;
         TRPPPOptions myOptions;
 
         // deactivated
@@ -281,9 +291,14 @@ namespace TemporalProver
         // definitions
         typedef typename ClauseSet::LiteralList LiteralList;
 
-        // initially, the list contains false (empty clause)
         static LiteralList emptyLiteralList;
-        this->push_back(ClauseSet::make_uclause(emptyLiteralList, Provenance::loopEmpty));
+        if (!myStopped)
+        {
+            // initially, the list contains false (empty clause)
+            this->push_back(ClauseSet::make_uclause(emptyLiteralList, Provenance::loopEmpty));
+        }
+        // otherwise it is the one of the iteration that was stopped
+        myStopped = false;
 
 //int loopSearchIterations = 0;
 
@@ -336,6 +351,13 @@ namespace TemporalProver
                 this->clear(); 
                 logLoop();
                 return true;
+            }
+
+            if (myClauseSet.isStopped())
+            {
+                myClauseSet.rollback();
+                myStopped = true;
+                return false;
             }
 
             // extract clauses of the form ...=>next(False), i.e.
@@ -447,7 +469,7 @@ namespace TemporalProver
 
     template<typename ClauseSet>
     bool
-    LoopList<ClauseSet>::search()
+    LoopList<ClauseSet>::search(unsigned long limit)
     {
         const RelevantLoops relevant = myOptions.getRelevantLoops();
         // Tells the clause set w_l and l for the duration of the search.
@@ -506,7 +528,9 @@ namespace TemporalProver
         typename ClauseSet::OperationMode saveMode = ClauseSet::getMode();
         ClauseSet::setMode(ClauseSet::loopSearch);
         // perform search
+        myClauseSet.setResolventLimit(limit);
         myLoopFound = inferenceBFS();
+        myClauseSet.setResolventLimit(0);
         // restoring operation mode
         ClauseSet::setMode(saveMode);
 
