@@ -262,11 +262,30 @@ formulas, now in about 0.1 s), `kr-n-delta1` (4) and `sejk-f` (3), the last two 
 
 **With 60 s**, on the 105 formulas that the default did not solve in 10 s before: the default solves 36 instead
 of 34, resolution alone 38 instead of 34. There are losses on both sides here. `pps-arbiter-standard` and
-`kr-n-delta1` are gained, but all four formulas `kr-nlogn_1`, solved in about 28 s by the default before, now
-take longer than 60 s, and so does `sejk-f_11_simp_a` (16 s before). The early conclusions of the literal loops
-cause this: `kr-nlogn_1_simp_a` then takes 50 million resolvents instead of 19 million. Moving the augmentation
-alone changes nothing, and it is the same without part 2. Probably the goals are searched in a less lucky order;
-this has not been checked. `--early-loops=off` gives the old times back. A better order of the goals is **[open]**.
+`kr-n-delta1` are gained, but the default loses the four slow formulas `kr-nlogn_1` (about 28 s before) and
+`sejk-f_11_simp_a` (16 s before). `--early-loops=off` gives the old times back.
+
+**Why these get slower** [measured, resolution alone]. With the conclusions of the early
+search the goals are searched in another order, or other loops are found first. (Moving the augmentation alone
+changes nothing, and it is the same without part 2.)
+
+- `kr-nlogn_1`: 50 to 53 million resolvents instead of 19 million; with few runs at a time that is 44 s instead
+  of 16 s. The rounds come to the second part of a level with another goal first, and then find other loops
+  first. After these, the search for the goal with an easy loop is stopped at the limit of 320,000 resolvents
+  when it needs 9,576 more, and 32 million go into the other goals before its turn comes again. This is within
+  the bound of Theorem 2. `--loop-limit=20600` instead of 20,000 is enough to avoid it (24 million). The same
+  happens without the early search: of the 13 goals of `kr-nlogn_1_simp_a` that the first round can start with,
+  2 lead to 50 million resolvents, and with the early search 10 do.
+- `sejk-f_11_simp_a`: one goal has a loop that costs 10 resolvents, but another loop, with 90 clauses, is found
+  first, and after its conclusions the first one costs more than a million. If the search starts with one of five
+  of the 16 goals, the proof takes 0.6 million resolvents; with the others it was not found in 45 s. Without the
+  early search it takes 7.8 million.
+
+Changes of the schedule did not help on the whole. Of 792 of the slow formulas, 613 are solved in 10 s as it is,
+606 if a goal gets at most half of what is left in the second part, and 610 if the second part of each level
+starts with another goal; both repair `kr-nlogn_1` but slow down `kr-n`. In another run, on all 793, 611 are
+solved as it is, 608 with a first limit of 1,000, and 603 if the limit also goes back to that after every new
+clause. A better order of the goals is **[open]**.
 
 **Goals that are false in every state** (section 3), against the version above without this, on all 13,525
 formulas with 10 s:
