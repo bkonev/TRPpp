@@ -106,6 +106,22 @@ refused "the order file" "$dir/order" "$dir/order" -o "$dir/order" "$dir/mine.in
 if [[ $cadical == yes ]]; then
     refused "the certificate, not there yet," "$dir/cert" "$dir/mine.in" \
         --counting=thread --counting-certificate="$dir/./cert" "$dir/mine.in"
+    # two new names that may be one file: that depends on the file system.
+    # (The second pair is an e with an accent, as one character and as two)
+    for pair in "Pair pair" $'caf\xc3\xa9 cafe\xcc\x81' "one two"; do
+        a="$dir/names/${pair% *}" b="$dir/names/${pair#* }"
+        mkdir "$dir/names"
+        echo > "$a"
+        [[ -e "$b" ]] && want="1 nothing" || want="0 both"
+        rm "$a"
+        answer=$(status "$BIN" -q --no-lasso --counting=early --proof="$a" \
+            --counting-certificate="$b" tests/counting_invariant.in)
+        case $(ls -A "$dir/names" | wc -l | tr -d ' ') in
+            0) answer="$answer nothing";; 2) answer="$answer both";; *) answer="$answer one lost";;
+        esac
+        expect "a proof and a certificate with the names $pair" "$want" "$answer"
+        rm -r "$dir/names"
+    done
 fi
 mkdir "$dir/folder"
 refused "a folder" "$dir/folder" "$dir/mine.in" "$dir/mine.in"

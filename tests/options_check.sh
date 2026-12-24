@@ -54,6 +54,30 @@ done
 all=$(count total-resolvents $R --loop-limit=0 tests/loop_limit.in)
 limited=$(count total-resolvents $R --loop-limit=200 tests/loop_limit.in)
 check "easy loops come before hard ones" yes "$([[ $((2 * limited)) -lt $all ]] && echo yes || echo "no ($limited, $all)")"
+# What the limits cost at most (Theorem 2 of doc/hybrid_ideas/F_literal_loops.md),
+# where most goals are soon done and the first one, which gives the
+# refutation, takes c = 2048 resolvents. A search for x(i)a0 takes as many
+# as the length of the chain i.
+costly=$(mktemp)
+python3 - > "$costly" <<'PY'
+h, c = 4, 2048
+lengths = [c - 1] + [4**i for i in range(h) for _ in range(3 * 4**(h - i - 1))] + [4**h]
+clauses = [f'not x0a{c - 1}']
+clauses += [f'x{i}a{j}, not x{i}a{j - 1}' for i, d in enumerate(lengths) for j in range(d, 0, -1)]
+clauses += [f'sometime(x{i}a0)' for i in range(len(lengths))]
+print('and([' + ',\n'.join(f'always(or([{x}]))' for x in clauses) + ']).')
+PY
+R="$R --ordering=input"
+check "the loop search without limits takes c" 2048 "$(count loop-search-resolvents $R --loop-limit=0 "$costly")"
+limited=$(count loop-search-resolvents $R --loop-limit=2 "$costly")
+check "the limits cost at most 28/9 c more" yes "$([[ $((9 * limited)) -le $((37 * 2048)) ]] && echo yes || echo "no ($limited)")"
+# two eventualities with one goal: it is the only one, and has no limit
+# after the first
+echo "and([always(or([not a9])), $(for j in 9 8 7 6 5 4 3 2 1; do echo "always(or([a$j, not a$((j - 1))])),"; done)
+      always(or([b, sometime(a0)])), always(or([not b, sometime(a0)]))])." > "$costly"
+check "a goal with two eventualities is one goal" "Unsatisfiable 1" \
+    "$(first $R --loop-limit=1 "$costly") $(count stopped-loop-searches $R --loop-limit=1 "$costly")"
+rm -f "$costly"
 
 check "time limit" "Time limit reached" "$(first --no-lasso --time-limit 1 --ordering=input tests/FO/5/ring5.in)"
 check "time limit status" 3 "$(status --no-lasso --time-limit 1 --ordering=input tests/FO/5/ring5.in)"

@@ -62,6 +62,19 @@ namespace Proofs
                 }
             }
 
+            // Would a file with this other name be the same file, though
+            // neither has to be there yet? Only the file system knows: it
+            // may ignore upper and lower case, for example. So this looks
+            // for the unfinished file next to the other name.
+            bool
+            isAlso(const std::string& other) const
+            {
+                struct stat s, t;
+                return myPart != myName && fstat(fileno(myFile), &s) == 0
+                    && stat((other + myPart.substr(myName.size())).c_str(), &t) == 0
+                    && s.st_dev == t.st_dev && s.st_ino == t.st_ino;
+            }
+
             void
             text(const std::string& text)
             {
@@ -1605,14 +1618,21 @@ namespace Proofs
                     refuse(output, "cannot write " + output.name + ": " + std::strerror(errno));
                 continue;
             }
+            const Output* same = 0;
             try
             {
-                File test(output.name);
+                const File test(output.name);
+                for (size_t j = i + 1; j < outputs.size(); ++j)
+                    if (!outputs[j].name.empty() && test.isAlso(outputs[j].name))
+                        same = &outputs[j];
             }
             catch (const Failure& e)
             {
                 refuse(output, e.what());
             }
+            if (same)
+                refuse(output, output.name + " and " + same->name + ", the file for "
+                        + same->option + ", are names of the same file here");
         }
         for (const Output& output : outputs)
             if (!output.name.empty() && !isSpecial(output.name))

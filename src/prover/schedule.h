@@ -29,11 +29,14 @@ namespace TemporalProver
     //
     // The limits go up in levels L, 4L, 16L, ... A level has two parts: in
     // the first, every goal gets up to L resolvents. In the second, the goals
-    // get three times what all of them could have in the first, but one
-    // after the other: the first goal can use all of it. A goal that is the
-    // only one left has no limit. So compared with searches without limits,
-    // in the same order, the search spends at most a constant factor more,
-    // however many goals there are (Theorem 2 of the note).
+    // get 3mL together, but one after the other: the first goal can use all
+    // of it. Here m is the number of goals that were not done when the
+    // clause set changed last. (Not of those that are not done now: they can
+    // become fewer as fast as L grows. Then the second part stays the same,
+    // and is spent on the same goal again at every level.) A goal that is
+    // the only one left has no limit. So compared with searches without
+    // limits, in the same order, the search spends at most a constant factor
+    // more, however many goals there are (Theorem 2 of the note).
     //
     // A goal searched to the end without anything new is not searched again
     // until the clause set changes; one that was stopped is not searched
@@ -56,6 +59,7 @@ namespace TemporalProver
         void
         startRound()
         {
+            ++myRound;
             myPending = 0;
             myUnfinished = false;
         }
@@ -78,9 +82,14 @@ namespace TemporalProver
             limit = 0;
             if (myLevel == 0)
                 return true;
-            ++myPending;
+            Goal& g = at(goal);
+            if (g.round != myRound)
+            {
+                // (several eventuality clauses can have the same goal)
+                g.round = myRound;
+                ++myPending;
+            }
             limit = mySecondPart ? myLeft : myLevel;
-            const Goal& g = at(goal);
             const bool easierNow = !mySecondPart && g.stoppedVersion != version;
             if ((easierNow ? g.stoppedLevel : g.stoppedAfter) < limit)
                 return true;
@@ -118,10 +127,12 @@ namespace TemporalProver
             if (somethingNew)
             {
                 mySecondPart = false;
+                myPendingAtFirst = 0;
                 return true;
             }
             if (!myUnfinished)
                 return false;
+            myPendingAtFirst = std::max(myPendingAtFirst, myPending);
             if (myPending == 1)
             {
                 // nothing can change before this goal has been searched to
@@ -132,7 +143,7 @@ namespace TemporalProver
             else if (!mySecondPart)
             {
                 mySecondPart = true;
-                myLeft = times(times(myLevel, myPending), 3);
+                myLeft = times(times(myLevel, myPendingAtFirst), 3);
             }
             else
             {
@@ -150,15 +161,19 @@ namespace TemporalProver
             unsigned long stoppedVersion = 0;   // for this clause set
             bool done = false;
             unsigned long version = 0;
+            unsigned long round = 0;            // the last one that counted it
         };
 
         std::vector<Goal> myGoals;
         unsigned long myLevel;
         bool mySecondPart = false;
         unsigned long myLeft = 0;       // of the second part
+        unsigned long myRound = 0;
         // in this round
         std::size_t myPending = 0;      // goals that were not done
         bool myUnfinished = false;      // one of them still is not
+        // myPending of the first round since something was new (m above)
+        std::size_t myPendingAtFirst = 0;
 
         Goal&
         at(std::size_t goal)
