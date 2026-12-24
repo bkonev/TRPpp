@@ -1,13 +1,16 @@
 # F. Literal loops, and a fair order of the loop searches
 
 24 December 2026. Continues `E_counting_and_loops.md`. Marks: **[proved]** short proof given here;
-**[measured]**; **[open]**. Both parts are built in and on by default: `--literal-loops` and `--loop-limit`.
+**[measured]**; **[open]**. All parts are built in and on by default: `--literal-loops`, `--early-loops` and
+`--loop-limit`.
 
 ## 1. In short
 
 - Three quarters of the loops that refutations use are made of single literals: the loop is a disjunction p_1
-  or ... or p_k. The greatest loop of this form can be found with at most 2n + 1 calls of a SAT solver for n
+  or ... or p_k. The greatest loop of this form can be found with at most 2n calls of a SAT solver for n
   propositions, where breadth-first search can need exponentially many clauses. [proved, measured]
+- These loops can be looked for before the first saturation, which on some problems never ends without their
+  conclusions. [measured]
 - When breadth-first search takes exponential time, it is often for one goal, while another goal has an easy
   loop. Searches with a limit that grows only when no goal gives anything new avoid this, and cost at most a
   constant factor in resolvents. This needs no SAT solver. [proved, measured]
@@ -24,30 +27,41 @@ there is a greatest one, and breadth-first search finds it.
 
 ## 3. Literal loops
 
-A **literal loop** is a set P of literals such that the states with at least one literal of P are a loop:
-every successor of a state with a literal of P has l false and has a literal of P.
+A **waiting state** (for l) has w true and l false. Only they matter, since a conclusion speaks of no others. A
+has the clause `not w or next(l or w)`, so a successor of a waiting state has l true or is a waiting state.
+
+A **literal loop** is a set P of literals such that every successor of a waiting state with a literal of P has l
+false and has a literal of P. The waiting states with a literal of P are then a loop. [proved] (A successor of
+one of them has l false, so it is a waiting state, and it has a literal of P.)
 
 **Lemma 1.** The union of two literal loops is a literal loop, so there is a greatest one, P*. [proved]
 
-*Proof.* A state with a literal of the union has a literal of one of the two, and so do its successors, with l
-false. QED
+*Proof.* A waiting state with a literal of the union has a literal of one of the two, and so do its successors,
+with l false. QED
 
-**Procedure.** Start with P = all literals. While there is a step x, y in T where x has a literal of P, and y
-has l or no literal of P, remove from P every literal that is true in x.
+**Procedure.** Start with P = all literals but l and not w, which no waiting state has. While there is a step
+x, y in T where x is a waiting state with a literal of P, and y has l or no literal of P, remove from P every
+literal that is true in x.
 
-**Theorem 1.** The procedure ends after at most 2n steps, with P = P*. [proved]
+**Theorem 1.** The procedure ends after at most 2n - 2 steps, with P = P* (without l and not w). [proved]
 
-*Proof.* Every step removes a literal, since x has one, and there are 2n. When there is no such step, P is a
+*Proof.* Every step removes a literal, since x has one, and there are 2n - 2. When there is no such step, P is a
 literal loop. P* is never touched: assume that P contains P* and that a literal p of P* is true in x. Then y
-has l false and a literal of P*, so of P, and the step x, y is not one that the procedure uses. So P contains
-P* at the end, and P* contains P since it is the greatest. QED
+has l false and a literal of P*, so of P (y is a waiting state, so it is not l or not w), and the step x, y is
+not one that the procedure uses. So P contains P* at the end, and P* contains P since it is the greatest. QED
 
 Each step is one satisfiable call: the clauses of A over x and y, the disjunction of P over x as a constraint,
-and l(y), or not p(y) for all p in P, as assumptions. The program first removes all steps to l, then those to
-a state without a literal of P. (The first kind cannot come back: P only shrinks.)
+and w(x), not l(x), and l(y), or not p(y) for all p in P, as assumptions. The program first removes all steps to
+l, then those to a state without a literal of P. (The first kind cannot come back: P only shrinks.) Each part
+ends with an unsatisfiable call or with an empty P, so there are at most 2n calls.
 
-**Conclusions.** `not w or l or not p` for every p in P*. If P* contains some p and not p, every state is in
-the loop and the conclusion is `not w or l`. The program asks the solver which of them are false in some state
+The first version of the program looked at all states, not only at the waiting ones: every successor of any
+state with a literal of P had to have l false and a literal of P. That misses loops. In `tests/waiting_loop.in`
+a state with a and p can be left, one with a and without p cannot, so a is a literal loop only in the sense
+above.
+
+**Conclusions.** `not w or l or not p` for every p in P*. If P* contains some p and not p, every waiting state is
+in the loop and the conclusion is `not w or l`. The program asks the solver which of them are false in some state
 (w true, l false, p true), and concludes only those: they are new, since a clause that follows from the
 universal clauses holds in every state. If there are none, the search goes on with breadth-first search for
 this goal.
@@ -65,6 +79,26 @@ breadth-first search has found nothing new for any goal, so nothing is lost. [pr
 - The effort is limited (memory accesses counted by the solver, so it does not depend on the machine) to some
   hundredths of a second, and later to a share of what resolution has done. On inputs with thousands of goals
   without loops the search would otherwise take longer than the rest of the proof.
+
+**Before the first saturation** (`--early-loops`). The search needs no saturated clause set, only the clauses
+over two states. So it can be done first, and on large inputs the first saturation may take all the time there
+is: of 187 formulas that resolution did not solve in 10 s, 94 never came to a loop search. The program
+
+1. adds the augmentation clauses, which it otherwise does after the first saturation (they define new
+   propositions, so they can be added at any time);
+2. finds the literals p that no state with a successor has, and adds `not p` for each. Every state of a model has
+   a successor, so this is sound; step resolution derives these clauses too, sooner or later;
+3. looks for a literal loop for every goal and adds the conclusions;
+4. repeats 2 and 3 until there is nothing new, or the effort allowed is used up.
+
+Then the search goes on as without this. For 2 the solver is asked for a step from a state that has one of the
+literals not seen in any state so far; when there is none, all that are left are false in every state. So there
+is one unsatisfiable call, however many they are. Part 2 is needed: some loops are literal loops only when the
+literals that are false everywhere are known [measured].
+
+**Proofs** need nothing new in the format. The members of a literal loop are the clauses `not w or l or not p`,
+and a clause `not p` of part 2 is derived from universal and step clauses. As for all rules with a solver, the
+steps come from a second solver call when the proof is written.
 
 ## 4. The order of the searches
 
@@ -190,6 +224,44 @@ a second.
 formulas take 54 s instead of 47 s by resolution alone. On small random formulas (`rozier/pattern`), where
 resolution takes some milliseconds, the solver adds about 0.01 s to each.
 
+**Early literal loops and waiting states** (`--early-loops`, section 3). "Before" is now the version with both
+parts above. The 793 slow formulas again, resolution alone:
+
+| Resolution alone | Solved | Time (10 s for unsolved ones) |
+|---|---|---|
+| Before: all states, only after the first saturation | 602 | 2,466 s |
+| Waiting states only (`--early-loops=off`) | 604 | 2,447 s |
+| And before the first saturation, but without part 2 (literals false in every state) | 601 | 2,441 s |
+| And with part 2 (built in, but with half the effort) | 608 | 2,351 s |
+
+So the early search needs part 2. Effort limits from one to 16 times the lowest one gave the same within the
+noise.
+
+All problems, each answer checked as before:
+
+| Set | Formulas | Default: before | now | Resolution alone: before | now |
+|---|---|---|---|---|---|
+| ATVA 2011: solved | 7,446 | 7,417 | 7,417 | 7,321 | 7,321 |
+| time | | 356 s | 358 s | 1,650 s | 1,649 s |
+| Newer families: solved | 3,801 | 3,727 | 3,737 | 3,732 | 3,740 |
+| time | | 911 s | 836 s | 924 s | 830 s |
+| Other public formulas: solved | 2,278 | 2,277 | 2,277 | 2,277 | 2,277 |
+| time | | 81 s | 55 s | 95 s | 65 s |
+
+No answer differs, and the checker verified all answers but the models of 28 formulas that were not written in
+time, the same number as before. The gains of the default are in three families: `pps-arbiter-standard` (4
+formulas, now in about 0.1 s), `kr-n-delta1` (4) and `sejk-f` (3), the last two near the time limit. It loses one,
+`sejk-f_9_simp_a`, which took 3.7 s before. Resolution alone gains two and loses two on ATVA 2011. In all, the default solves 13,431 formulas instead of 13,421 and resolution alone
+13,338 instead of 13,330.
+
+**With 60 s**, on the 105 formulas that the default did not solve in 10 s before: the default solves 36 instead
+of 34, resolution alone 38 instead of 34. There are losses on both sides here. `pps-arbiter-standard` and
+`kr-n-delta1` are gained, but all four formulas `kr-nlogn_1`, solved in about 28 s by the default before, now
+take longer than 60 s, and so does `sejk-f_11_simp_a` (16 s before). The early conclusions of the literal loops
+cause this: `kr-nlogn_1_simp_a` then takes 50 million resolvents instead of 19 million. Moving the augmentation
+alone changes nothing, and it is the same without part 2. Probably the goals are searched in a less lucky order;
+this has not been checked. `--early-loops=off` gives the old times back. A better order of the goals is **[open]**.
+
 **The settings** matter little: first limits of 5,000 to 100,000 and factors of 2 to 8 between the levels were
 within the noise of each other on 291 problems.
 
@@ -213,4 +285,5 @@ within the noise of each other on 291 problems.
 `src/loop_search/literalloops.h` (literal loops), `src/loop_search/steprelation.h` (the solver, shared with
 `--loop-search=frames`), `src/prover/schedule.h` (the levels), `src/loop_search/loopsearch.h` (stopping and
 resuming a search), `src/prover/search.h` (the main loop). Tests: `tests/literal_loop.in`,
-`tests/loop_limit.in`, `tests/options_check.sh`, `tests/proof_check.sh`.
+`tests/waiting_loop.in`, `tests/impossible_literal.in`, `tests/loop_limit.in`, `tests/options_check.sh`,
+`tests/proof_check.sh`.

@@ -257,4 +257,12 @@ namespace Proofs
         myCountings[note] = counting;
         myCountings[note].time = Clause::reserveId();
     }
+
+    void
+    Log::consequences(clauseid_t note, const std::vector<std::vector<Lit>>& members)
+    {
+        Consequences& c = myConsequences[note];
+        c.time = Clause::reserveId();
+        c.members = members;
+    }
 } // namespace Proofs

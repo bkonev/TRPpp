@@ -1,0 +1,9 @@
+% No state with a has a successor, and no single clause says so.
+and([
+or([a, d]),
+always(or([not a, b])),
+always(or([not a, not b, next(c)])),
+always(or([not a, next(not c)])),
+always(or([not d, a])),
+always(or([sometime(b)]))
+]).

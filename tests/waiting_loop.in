@@ -1,0 +1,10 @@
+% From a state with a and without p every step leads to another such state.
+% But a state with a and p can be left, so a is a literal loop only in the
+% states that wait for p.
+and([
+or([a]),
+or([not p]),
+always(or([not a, p, next(a)])),
+always(or([not a, p, next(not p)])),
+always(or([sometime(p)]))
+]).

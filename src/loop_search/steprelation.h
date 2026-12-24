@@ -25,6 +25,7 @@
 #include <cadical.hpp>
 #include "interrupthandler.h"
 #include "stl_tim/attribute.h"
+#include "stl_tim/clause.h"
 
 namespace TemporalProver
 {
@@ -76,6 +77,7 @@ namespace TemporalProver
         std::vector<int> myX;  // solver variable of each proposition at x
         std::vector<int> myY;  // and at y
         std::unordered_set<long> myAddedClauses;
+        clauseid_t myLastId = 0;    // when sync was called
         std::vector<std::vector<PLit>> myUniversalClauses;
         std::vector<Step> mySteps;
 
@@ -165,6 +167,13 @@ namespace TemporalProver
     void
     StepRelation<ClauseSet>::sync(const ClauseSet& clauseSet)
     {
+        // Has any clause been made since the last call? Often not, and with
+        // thousands of goals looking at all clauses for each takes long.
+        const clauseid_t id = PropositionalProver::Clause::reserveId();
+        const bool same = id == myLastId + 1;
+        myLastId = id;
+        if (same)
+            return;
         for (typename ClauseSet::const_internal_rep_iterator i = clauseSet.begin();
                 i != clauseSet.end(); ++i)
         {

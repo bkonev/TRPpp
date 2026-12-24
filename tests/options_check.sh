@@ -24,7 +24,8 @@ cadical=yes
 # refused: a short message on stderr, no answer on stdout, status 1
 for bad in "--relevant-loops=candidates --loop-conclusion=pair" \
            "--loop-search=frames --loop-conclusion=dfk" \
-           "--literal-loops=nonsense" "--literal-loops --loop-conclusion=pair" "--loop-limit=-1" "--loop-limit=nonsense" \
+           "--literal-loops=nonsense" "--literal-loops --loop-conclusion=pair" \
+           "--early-loops=nonsense" "--early-loops --literal-loops=off" "--loop-limit=-1" "--loop-limit=nonsense" \
            "--induction-aug=nonsense" "--induction-candidates=nonsense" "--counting=nonsense" "--relevant-loops=nonsense" "--ordering=nonsense" "extra-file"; do
     check "refusal status ($bad)" 1 "$(status $bad tests/loop_search5.in)"
     check "refusal prints no answer ($bad)" "" "$(first $bad tests/loop_search5.in)"
@@ -149,11 +150,11 @@ fi
 
 ALL="-s RR --relevant-loops=candidates --ordering=product --loop-limit=20000"
 if [[ $cadical == yes ]]; then
-    ALL="$ALL --induction-candidates=on --induction-aug=pending --literal-loops=on"
+    ALL="$ALL --induction-candidates=on --induction-aug=pending --literal-loops=on --early-loops=on"
     check "pending-or-done concluded" yes \
-        "$(positive "$(count "pending-or-done concluded" --no-lasso --counting=off --induction-candidates=off --induction-aug=pending tests/loop_search5.in)")"
+        "$(positive "$(count "pending-or-done concluded" --no-lasso --counting=off --early-loops=off --induction-candidates=off --induction-aug=pending tests/loop_search5.in)")"
     check "literals concluded" yes \
-        "$(positive "$(count "literals concluded" --no-lasso --counting=off --induction-candidates=off --induction-aug=pending tests/loop_search2.in)")"
+        "$(positive "$(count "literals concluded" --no-lasso --counting=off --early-loops=off --induction-candidates=off --induction-aug=pending tests/loop_search2.in)")"
     check "--induction-aug without a value is all" \
         "$(plain --induction-aug=all tests/loop_search2.in)" \
         "$(plain --induction-aug tests/loop_search2.in)"
@@ -170,13 +171,26 @@ if [[ $cadical == yes ]]; then
         "$(plain --literal-loops=on tests/literal_loop.in)" "$(plain --literal-loops tests/literal_loop.in)"
     check "no literal loops with --loop-conclusion=pair" "Unsatisfiable 0" \
         "$(first $R --loop-conclusion=pair tests/literal_loop.in) $(count literal-loops $R --loop-conclusion=pair tests/literal_loop.in)"
-    for f in literal_loop loop_limit loop_search5 regression_relevant_skip; do
+    for f in literal_loop waiting_loop impossible_literal loop_limit loop_search5 regression_relevant_skip; do
         check "literal loops do not change the answer ($f)" \
             "$(first $R --literal-loops=off tests/$f.in)" "$(first $R tests/$f.in)"
+        check "nor does it matter when they are found ($f)" \
+            "$(first $R --early-loops=off tests/$f.in)" "$(first $R tests/$f.in)"
     done
+    R="$R --induction-candidates=off --induction-aug=off"
+    check "a loop in the waiting states only" "1 0" \
+        "$(count literal-loops $R --early-loops=off tests/waiting_loop.in) $(count " loop-searches" $R --early-loops=off tests/waiting_loop.in)"
+    check "early loops come before the rounds" "1 0" \
+        "$(count literal-loops $R tests/waiting_loop.in) $(count " rounds" $R tests/waiting_loop.in)"
+    check "early loops off" 1 "$(count " rounds" $R --early-loops=off tests/waiting_loop.in)"
+    check "literals false in every state" 2 "$(count "false in every state:" $R tests/impossible_literal.in)"
+    check "only looked for early" "" "$(count "false in every state:" $R --early-loops=off tests/impossible_literal.in)"
+    check "--early-loops without a value is on" \
+        "$(plain --early-loops=on tests/loop_limit.in)" "$(plain --early-loops tests/loop_limit.in)"
+    check "no early loops without literal loops" 0 "$(count literal-loops $R --literal-loops=off tests/waiting_loop.in)"
     for when in early late both; do
         check "--counting=$when proves" yes \
-            "$(positive "$(count "rounds proved" --no-lasso --counting=$when tests/loop_search5.in)")"
+            "$(positive "$(count "rounds proved" --no-lasso --early-loops=off --counting=$when tests/loop_search5.in)")"
         check "--counting=$when, satisfiable" Satisfiable \
             "$(first --no-lasso --counting=$when tests/anatoli.in)"
     done
@@ -259,8 +273,8 @@ if [[ $cadical == yes ]]; then
     check "time limit with the lasso" 3 "$(status --time-limit 1 --ordering=input tests/FO/5/ring5.in)"
     # -r: the clause set is printed whatever the lasso search would find
     check "-r prints the clause set" \
-        "$("$BIN" --no-lasso -r tests/anatoli.in | grep -vi '^Elapsed')" \
-        "$("$BIN" -r tests/anatoli.in | grep -vi '^Elapsed')"
+        "$("$BIN" --no-lasso -r tests/anatoli.in | grep -vi '^Elapsed' | sed 's/time [0-9.]*s//g')" \
+        "$("$BIN" -r tests/anatoli.in | grep -vi '^Elapsed' | sed 's/time [0-9.]*s//g')"
     for i in 1 2 3 4 5 6 7 8 9 10; do
         check "one answer with the lasso" Satisfiable "$("$BIN" -q tests/anatoli.in)"
     done
@@ -268,6 +282,7 @@ else
     check "no counting without CaDiCaL" 0 "$("$BIN" tests/loop_search5.in | grep -c '^Counting')"
     check "counting refused without CaDiCaL" 1 "$(status --counting tests/loop_search5.in)"
     check "literal loops refused without CaDiCaL" 1 "$(status --literal-loops tests/loop_search5.in)"
+    check "early loops refused without CaDiCaL" 1 "$(status --early-loops tests/loop_search5.in)"
     check "no literal loops without CaDiCaL" "Unsatisfiable 0" \
         "$(first --literal-loops=off tests/literal_loop.in) $(count literal-loops --profile tests/literal_loop.in)"
     check "candidates refused without CaDiCaL" 1 "$(status --induction-candidates tests/loop_search5.in)"

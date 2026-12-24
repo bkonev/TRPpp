@@ -426,7 +426,7 @@ namespace Proofs
             struct Node
             {
                 clauseid_t time;
-                enum Type { loop, induction, counting, clause } type;
+                enum Type { loop, induction, counting, consequences, clause } type;
                 clauseid_t id;
                 bool operator<(const Node& n) const
                 { return time != n.time ? time < n.time : type < n.type; }
@@ -452,6 +452,19 @@ namespace Proofs
                 std::vector<long> conclusions;
             };
             std::map<clauseid_t, std::unique_ptr<InvariantState>> myInvariants;
+
+            struct ConsequenceState
+            {
+                Derivation derivation;
+                std::vector<Premise> premises;
+                std::vector<char> usedMembers;
+                std::vector<long> conclusions;
+            };
+            std::map<clauseid_t, std::unique_ptr<ConsequenceState>> myConsequences;
+
+            // everything the main clause set had before this time
+            std::vector<Premise>
+            premisesBefore(clauseid_t time);
 #endif
 
             void
@@ -464,6 +477,8 @@ namespace Proofs
             needInduction(clauseid_t note, size_t member);
             void
             needCounting(clauseid_t note);
+            void
+            needConsequence(clauseid_t note, size_t member);
             void
             follow(clauseid_t clause);
             RawClause
@@ -527,6 +542,8 @@ namespace Proofs
             needPremises(const Invariant& invariant);
             void
             writeInvariant(InvariantState& state);
+            void
+            writeConsequences(const Consequences& c, ConsequenceState& state);
             void
             solveCounting(const Counting& c, InvariantState& state);
             long
@@ -810,6 +827,8 @@ namespace Proofs
                 case Provenance::note:
                     if (myLog.inductions().count(from.first))
                         needInduction(from.first, from.second);
+                    else if (myLog.consequences().count(from.first))
+                        needConsequence(from.first, from.second);
                     else
                         needCounting(from.first);
                     break;
@@ -872,20 +891,28 @@ namespace Proofs
         }
 
 #ifdef TRP_HAVE_CADICAL
+        std::vector<Premise>
+        Writer::premisesBefore(clauseid_t time)
+        {
+            std::vector<Premise> result;
+            for (const auto& c : myClauses)
+                if (c.first < time) result.push_back(premise(c.first));
+            // (in the same order every time)
+            std::sort(result.begin(), result.end(),
+                    [](const Premise& a, const Premise& b) { return a.clause < b.clause; });
+            return result;
+        }
+
         void
         Writer::needSatMember(LoopState& state, const Loop& loop, size_t member)
         {
             const int goal = literal(loop.goal);
             if (!state.derivation)
             {
-                // The certificate of a frame search: the solver is asked
-                // again, with all clauses that were there
+                // A loop found by a SAT solver: a solver is asked again,
+                // with all clauses that were there
                 state.derivation.reset(new Derivation());
-                for (const auto& c : myClauses)
-                    if (c.first < loop.time) state.premises.push_back(premise(c.first));
-                // (in the same order every time)
-                std::sort(state.premises.begin(), state.premises.end(),
-                        [](const Premise& a, const Premise& b) { return a.clause < b.clause; });
+                state.premises = premisesBefore(loop.time);
                 for (size_t m = 0; m < loop.members.size(); ++m)
                 {
                     Ints hypothesis = literals(loop.members[m]);
@@ -1053,6 +1080,33 @@ namespace Proofs
             myNodes.push_back(Node{c.time, Node::counting, note});
             solveCounting(c, *state);
         }
+
+        void
+        Writer::needConsequence(clauseid_t note, size_t member)
+        {
+            const Consequences& c = myLog.consequences().at(note);
+            std::unique_ptr<ConsequenceState>& state = myConsequences[note];
+            if (!state)
+            {
+                state.reset(new ConsequenceState());
+                myNodes.push_back(Node{c.time, Node::consequences, note});
+                state->premises = premisesBefore(c.time);
+                state->usedMembers.assign(c.members.size(), 0);
+                state->derivation.addStepPremises(state->premises);
+                for (const std::vector<Lit>& m : c.members)
+                {
+                    Ints cube;
+                    for (int l : literals(m)) cube.push_back(-now(l));
+                    if (!state->derivation.solver.query(cube))
+                        throw Failure("the SAT solver does not confirm a universal clause");
+                }
+                state->derivation.solver.finish();
+            }
+            if (state->usedMembers.at(member)) return;
+            state->usedMembers[member] = 1;
+            state->derivation.mark(member);
+            needPremises(state->derivation, state->premises);
+        }
 #else
         void
         Writer::needSatMember(LoopState&, const Loop&, size_t)
@@ -1066,6 +1120,11 @@ namespace Proofs
         }
         void
         Writer::needCounting(clauseid_t)
+        {
+            throw Failure("this needs a TRP++ built with CaDiCaL");
+        }
+        void
+        Writer::needConsequence(clauseid_t, size_t)
         {
             throw Failure("this needs a TRP++ built with CaDiCaL");
         }
@@ -1225,7 +1284,9 @@ namespace Proofs
                 }
 #ifdef TRP_HAVE_CADICAL
                 case Provenance::note:
-                    result = myInvariants.at(from.first)->conclusions.at(from.second);
+                    result = myLog.consequences().count(from.first)
+                        ? myConsequences.at(from.first)->conclusions.at(from.second)
+                        : myInvariants.at(from.first)->conclusions.at(from.second);
                     return;
 #endif
                 default:
@@ -1340,8 +1401,10 @@ namespace Proofs
                 Ints clause(members[m]);
                 if (!never)
                 {
-                    clause.push_back(goal);
-                    clause.push_back(-w);
+                    // (a literal loop has both already)
+                    for (int l : {goal, -w})
+                        if (std::find(clause.begin(), clause.end(), l) == clause.end())
+                            clause.push_back(l);
                 }
                 state.conclusions[m] = newFact('U', clause, Ints());
                 myFile.line("c " + std::to_string(state.conclusions[m])
@@ -1456,6 +1519,24 @@ namespace Proofs
             myFile.line("e");
         }
 
+        void
+        Writer::writeConsequences(const Consequences& c, ConsequenceState& state)
+        {
+            prepareFacts(state.derivation, state.premises);
+            const std::vector<long> lemmas = writeLemmas(state.derivation, state.premises,
+                    std::vector<long>(), 'S', 'U');
+            state.conclusions.assign(c.members.size(), 0);
+            for (size_t m = 0; m < c.members.size(); ++m)
+            {
+                if (!state.usedMembers[m]) continue;
+                // the solver's answer can be a smaller clause
+                const long answer = lemmas[static_cast<size_t>(state.derivation.solver.answer(m))];
+                const FactInfo& f = myFacts[static_cast<size_t>(answer)];
+                state.conclusions[m] = f.end - f.begin == c.members[m].size() ? answer
+                    : step('U', literals(c.members[m]), Ints(), Hints(1, answer));
+            }
+        }
+
         // returns the empty clause
         long
         Writer::writeCounting(const Counting& c, InvariantState& state)
@@ -1547,6 +1628,9 @@ namespace Proofs
                         myInvariants.at(n.id)->conclusions.assign(1, f);
                         break;
                     }
+                    case Node::consequences:
+                        writeConsequences(myLog.consequences().at(n.id), *myConsequences.at(n.id));
+                        break;
 #else
                     default:
                         break;

@@ -21,7 +21,8 @@ every clause, the rule and the parents, and print the ancestors of the empty
 clause. The recording is cheap, since the parents are known when a clause is
 made. But some of the steps of TRP++ have no two parents: a loop conclusion
 rests on a saturation of its own, and the clauses of the SAT-based rules
-(induction, counting, the frame search, literal loops) come from solver calls.
+(induction, counting, the frame search, literal loops, literals that are false
+in every state) come from solver calls.
 
 **Leave a trail, as SAT solvers do.** DRAT files list the clauses learned and
 leave it to the checker to find out why each follows. Writing is cheap, but
@@ -65,7 +66,7 @@ With `--proof`, [log.h](../src/proof/log.h):
 - for a loop, the last iteration of the search only, and of that only what the
   loop needs, with 12 bytes for a step. Earlier iterations and searches that
   find no loop leave nothing;
-- for the SAT-based rules, the invariant found, not how.
+- for the SAT-based rules, the invariant, loop or literal found, not how.
 
 [writer.cc](../src/proof/writer.cc) makes the proof. Every step is checked, by
 the checker's rule, before it is written, and every model is evaluated on the
@@ -168,6 +169,6 @@ in this set, and 84798 on the harder ones; it was found in 46 s, written in
 ## 6. Tests
 
 `tests/proof_check.sh` asks for a proof or model of every answer on the small
-tests, with 13 sets of options, and has it checked. `tests/test_trp_check.py`
+tests, with 17 sets of options, and has it checked. `tests/test_trp_check.py`
 tests the checker: with correct and with altered proofs, and by evaluating every
 fact that it accepts in random models.

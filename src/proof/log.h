@@ -93,7 +93,7 @@ namespace Proofs
         };
         clauseid_t time = 0;    // clauses made before have smaller ids
         Lit goal = 0;
-        bool sat = false;       // from the frame search: no steps
+        bool sat = false;       // found by a SAT solver: no steps
         clauseid_t eventuality = 0; // the clause it has been used for
         std::vector<std::vector<Lit>> members;
         std::vector<int> derivations;   // of the members, as in Step
@@ -107,6 +107,14 @@ namespace Proofs
         clauseid_t time = 0;
         std::vector<std::vector<Lit>> members;
         std::vector<clauseid_t> premises;
+    };
+
+    // universal clauses that follow from the clauses made before, for
+    // every state with a successor
+    struct Consequences
+    {
+        clauseid_t time = 0;
+        std::vector<std::vector<Lit>> members;
     };
 
     // The counting rule's certificate (temporal_resolution/countingrule.h),
@@ -221,7 +229,7 @@ namespace Proofs
         void
         loopFound(Lit goal, const std::vector<PClause>& members);
 
-        // a loop of the frame search
+        // a loop found by a SAT solver
         void
         frameLoopFound(Lit goal, const std::vector<std::vector<Lit>>& members);
 
@@ -247,6 +255,9 @@ namespace Proofs
         void
         counting(clauseid_t note, const Counting& counting);
 
+        void
+        consequences(clauseid_t note, const std::vector<std::vector<Lit>>& members);
+
         // for the writer
         const std::vector<RawClause>& input() const { return myInput; }
         const std::vector<RawClause>& eventualities() const { return myEventualities; }
@@ -257,6 +268,7 @@ namespace Proofs
         const std::vector<std::pair<Lit, Lit>>& waiting() const { return myWaiting; }
         const std::map<clauseid_t, Induction>& inductions() const { return myInductions; }
         const std::map<clauseid_t, Counting>& countings() const { return myCountings; }
+        const std::map<clauseid_t, Consequences>& consequences() const { return myConsequences; }
 
     private:
         std::vector<RawClause> myInput;
@@ -269,6 +281,7 @@ namespace Proofs
         std::vector<Loop> myLoops;
         std::map<clauseid_t, Induction> myInductions;
         std::map<clauseid_t, Counting> myCountings;
+        std::map<clauseid_t, Consequences> myConsequences;
 
         // the universal clauses for loop search: their ids there, which
         // increase, and in the main clause set

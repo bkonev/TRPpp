@@ -97,7 +97,8 @@ namespace TemporalProver
             {
                 myFrameSearch->outputStatistics(os);
             }
-            if (myLiteralLoops && myLiteralLoops->getStatistics().useful)
+            if (myLiteralLoops && (myLiteralLoops->getStatistics().found
+                        || myLiteralLoops->getStatistics().impossible))
             {
                 myLiteralLoops->outputStatistics(os);
             }
@@ -236,11 +237,14 @@ namespace TemporalProver
 
         // For the proof: a loop found by a SAT solver, first the clauses
         // that conclusions are drawn from (the conclusions count on their
-        // order), then all clauses of the loop
+        // order), then all clauses of the loop. outside: literals that belong
+        // to every one of these clauses
         void
         logLoop(const typename ClauseSet::Literal& l,
                 const std::vector<typename ClauseSet::UClause>& used,
-                const std::vector<std::vector<typename ClauseSet::Literal>>& all)
+                const std::vector<std::vector<typename ClauseSet::Literal>>& all,
+                const std::vector<typename ClauseSet::Literal>& outside =
+                    std::vector<typename ClauseSet::Literal>())
         {
             if (!Proofs::Log::current)
             {
@@ -257,8 +261,104 @@ namespace TemporalProver
                 for (const typename ClauseSet::Literal& p : c)
                     members.back().push_back(Proofs::toLit(p));
             }
+            for (std::vector<Proofs::Lit>& m : members)
+            {
+                for (const typename ClauseSet::Literal& p : outside)
+                    m.push_back(Proofs::toLit(p));
+            }
             Proofs::Log::current->frameLoopFound(Proofs::toLit(l), members);
         }
+
+#ifdef TRP_HAVE_CADICAL
+        // The clauses of a loop for l made of single literals (LiteralLoops),
+        // if there is one with a new conclusion
+        std::vector<typename ClauseSet::UClause>
+        findLiteralLoop(const typename ClauseSet::Literal& l, unsigned long resolvents)
+        {
+            std::vector<typename ClauseSet::UClause> loop;
+            const typename ClauseSet::Literal w = TemporalRule::waitingLiteral(l);
+            myLiteralLoops->sync(myClauseSet);
+            for (const std::vector<typename ClauseSet::Literal>& c :
+                    myLiteralLoops->search(l, w, resolvents))
+            {
+                loop.push_back(ClauseSet::make_uclause(
+                            typename ClauseSet::LiteralList(c.begin(), c.end()),
+                            Provenance::frame));
+            }
+            if (!loop.empty())
+            {
+                ++Profiling::counters().literalLoops;
+                // it is a loop in the states with w and without l
+                typename ClauseSet::Literal notW = w;
+                notW.negate();
+                logLoop(l, loop, myLiteralLoops->getMembers(), {notW, l});
+            }
+            return loop;
+        }
+
+        // --early-loops: the conclusions of literal loops, and universal
+        // clauses not p for the literals p that no state has, as long as
+        // there are new ones; after augmentation, before the first
+        // saturation, which may not end without them
+        void
+        findEarlyLoops(const TRPPPOptions& options)
+        {
+            // one search for all eventuality clauses with the same literal
+            std::map<std::pair<long, bool>, typename ClauseSet::const_e_iterator> goals;
+            for (typename ClauseSet::const_e_iterator i = myClauseSet.eventuality_begin();
+                    i != myClauseSet.eventuality_end(); ++i)
+            {
+                goals.insert(std::make_pair(std::make_pair(
+                                static_cast<long>(i->getEventuality().getProposition().getId()),
+                                i->getEventuality().isPositive()), i));
+            }
+            // the effort allowed is that after so many resolvents
+            const unsigned long resolvents = 50000;
+            for (bool somethingNew = true; somethingNew; )
+            {
+                somethingNew = false;
+                SignalHandling::processPending();
+                myLiteralLoops->sync(myClauseSet);
+                const typename LiteralLoops<ClauseSet>::LiteralList impossible =
+                    myLiteralLoops->impossible(resolvents);
+                if (!impossible.empty())
+                {
+                    const clauseid_t note = Provenance::addNote("false in every state");
+                    std::vector<std::vector<Proofs::Lit>> logged;
+                    std::vector<typename ClauseSet::UClause> clauses;
+                    for (typename ClauseSet::Literal p : impossible)
+                    {
+                        p.negate();
+                        logged.push_back(std::vector<Proofs::Lit>(1, Proofs::toLit(p)));
+                    }
+                    if (Proofs::Log::current)
+                        Proofs::Log::current->consequences(note, logged);
+                    for (typename ClauseSet::Literal p : impossible)
+                    {
+                        p.negate();
+                        clauses.push_back(ClauseSet::make_uclause(
+                                    typename ClauseSet::LiteralList(1, p),
+                                    Provenance(Provenance::note, note, clauses.size())));
+                        myClauseSet.push_back(clauses.back());
+                    }
+                    somethingNew = true;
+                }
+                for (const auto& goal : goals)
+                {
+                    const std::vector<typename ClauseSet::UClause> loop =
+                        findLiteralLoop(goal.second->getEventuality(), resolvents);
+                    if (!loop.empty())
+                    {
+                        TemporalRule::generateResolvents(loop.begin(), loop.end(),
+                                *goal.second, myClauseSet, options.getLoopConclusion());
+                        somethingNew = true;
+                    }
+                }
+            }
+            // the searches after the saturation may begin afresh
+            myLiteralLoops->forgetEffort();
+        }
+#endif
 
         ClauseSet&
         getLoopSearchClauseSet()
@@ -387,6 +487,19 @@ namespace TemporalProver
                     return true;
             }
         }
+        if (options.isLiteralLoops())
+        {
+            myLiteralLoops.reset(new LiteralLoops<ClauseSet>());
+        }
+        if (options.isEarlyLoops())
+        {
+            // The augmentation, otherwise after the first saturation, defines
+            // new propositions, so it can come first
+            TemporalRule::preprocess(myClauseSet, options.getLoopConclusion());
+            Profiling::startPhase(Profiling::loopSearch);
+            findEarlyLoops(options);
+            Profiling::endPhase();
+        }
 #endif
         Profiling::startPhase(Profiling::initialSaturation);
         std::pair<bool, bool> result = myClauseSet.saturate(options); // saturate 
@@ -419,7 +532,10 @@ namespace TemporalProver
                     eventualityLiterals.end());
         }
         // Then, augmentation
-        TemporalRule::preprocess(myClauseSet, options.getLoopConclusion());
+        if (!options.isEarlyLoops())
+        {
+            TemporalRule::preprocess(myClauseSet, options.getLoopConclusion());
+        }
                                 TRACE(tempresModule, {
 								std::cerr<< "after augmentation" << std::endl;
 								myClauseSet.dump(std::cerr);
@@ -524,10 +640,6 @@ namespace TemporalProver
         {
             myFrameSearch.reset(new FrameSearch<ClauseSet>(options.getFramesMaxK()));
             myFramesBudget = options.getFramesBudget();
-        }
-        if (options.isLiteralLoops())
-        {
-            myLiteralLoops.reset(new LiteralLoops<ClauseSet>());
         }
 #endif
         mySchedule = LoopSchedule(options.getLoopLimit());
@@ -704,23 +816,10 @@ namespace TemporalProver
                 bool literals = false;
                 if (!frames && myLiteralLoops)
                 {
-                    const typename ClauseSet::Literal l = i->getEventuality();
                     Profiling::startPhase(Profiling::loopSearch);
-                    myLiteralLoops->sync(myClauseSet);
-                    for (const std::vector<typename ClauseSet::Literal>& c :
-                            myLiteralLoops->search(l, TemporalRule::waitingLiteral(l), resolventsBefore))
-                    {
-                        frameLoop.push_back(ClauseSet::make_uclause(
-                                    typename ClauseSet::LiteralList(c.begin(), c.end()),
-                                    Provenance::frame));
-                    }
+                    frameLoop = findLiteralLoop(i->getEventuality(), resolventsBefore);
                     Profiling::endPhase();
-                    if (!frameLoop.empty())
-                    {
-                        ++Profiling::counters().literalLoops;
-                        logLoop(l, frameLoop, myLiteralLoops->getMembers());
-                        literals = loopExists = true;
-                    }
+                    literals = loopExists = !frameLoop.empty();
                 }
 #else
                 const bool literals = false;

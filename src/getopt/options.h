@@ -212,6 +212,11 @@ public:
     bool
     isLiteralLoops() const { return myLiteralLoops; }
 
+    // --early-loops: these loops, and literals that are false in every
+    // state, also before the first saturation
+    bool
+    isEarlyLoops() const { return myEarlyLoops; }
+
     // --loop-limit: breadth-first searches are stopped after this many
     // resolvents, and run again with more when no goal gives anything new
     // (LoopSchedule); 0 means no limit
@@ -336,6 +341,9 @@ private:
 
     bool
     myLiteralLoops;
+
+    bool
+    myEarlyLoops;
 
     unsigned long
     myLoopLimit;

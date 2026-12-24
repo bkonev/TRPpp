@@ -17,11 +17,13 @@
 
 #ifdef TRP_HAVE_CADICAL
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <iomanip>
 #include <iostream>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <vector>
 #include "interrupthandler.h"
@@ -35,25 +37,27 @@ namespace TemporalProver
         unsigned long quiet = 0;        // no change since the last search
         unsigned long skipped = 0;      // the effort allowed was used up
         unsigned long stopped = 0;      // it ran out during the search
-        unsigned long found = 0;        // loops
-        unsigned long useful = 0;       // loops with a conclusion
-        unsigned long members = 0;      // literals in the loops
+        unsigned long found = 0;        // loops, all with a new conclusion
         unsigned long conclusions = 0;
         unsigned long reused = 0;       // literals refuted without the solver
+        unsigned long impossible = 0;   // literals found by impossible()
     };
 
-    // A literal loop for the goal l is a set P of literals such that every
-    // successor of a state with a literal of P is a state without l and with
-    // a literal of P. The states with a literal of P are then a loop in not
-    // l, and the clauses not w_l or l or not p for p in P are its
-    // conclusions. The union of two literal loops is one, so there is a
-    // greatest one. search() finds it: it starts from all literals; a step
-    // x, y of the clause set where y has l or no literal of the set refutes
+    // A waiting state for the goal l is one with w_l and without l. Its
+    // successors have l, or are waiting states again. A literal loop for l
+    // is a set P of literals such that every successor of a waiting state
+    // with a literal of P has a literal of P, and not l. The waiting states with
+    // a literal of P are then a loop in not l, and the clauses not w_l or l
+    // or not p for p in P are its conclusions. The union of two literal
+    // loops is one, so there is a greatest one. search() finds it: it
+    // starts from all literals; a step x, y of the clause set from a
+    // waiting state x, where y has l or no literal of the set, refutes
     // every literal that is true at x; without such a step the set is a
-    // loop. Every call of the solver but the last refutes a literal, so
-    // there are at most 2n + 1 calls for n propositions, while breadth-first
-    // search may need exponentially many clauses for the same loop. It is
-    // no replacement: most loops, but not all, are of this form.
+    // loop. Every call of the solver but the last two refutes a literal (l
+    // and not w_l are left out at once), so there are at most 2n calls for n
+    // propositions, while breadth-first search may need exponentially many
+    // clauses for the same loop. It is no replacement: most loops, but not
+    // all, are of this form.
     template<typename ClauseSet>
     class LiteralLoops : private StepRelation<ClauseSet>
     {
@@ -69,10 +73,11 @@ namespace TemporalProver
 
         // The greatest literal loop for the goal l with the waiting literal
         // w. The result has the clause not p for every p in P that some
-        // state with w and without l has (the conclusions for the others
-        // hold already); it is empty if there is no such p, and has just the
-        // empty clause if every state is in the loop. getMembers() then has
-        // not p for every p in P: they are a loop only together.
+        // waiting state has (the conclusions for the others hold already);
+        // it is empty if there is no such p, and has just the empty clause
+        // if every waiting state is in the loop. getMembers() then has not p
+        // for every p in P: they are a loop only together, and only in the
+        // waiting states.
         // resolvents: how many the prover has generated so far. The searches
         // stop when their effort is out of proportion to it (see allowed).
         std::vector<LiteralList>
@@ -80,6 +85,17 @@ namespace TemporalProver
 
         const std::vector<LiteralList>&
         getMembers() const { return myMembers; }
+
+        // The literals p that no state with a successor has, for which there
+        // is no universal clause not p yet; empty also if the effort allowed
+        // is used up. Every state of a model has a successor, so not p holds in all.
+        // (Step resolution derives these clauses too, sooner or later.)
+        LiteralList
+        impossible(unsigned long resolvents);
+
+        // what has been done so far no longer counts for allowed()
+        void
+        forgetEffort() { myEffortBefore = effort(); }
 
         const LiteralLoopStatistics&
         getStatistics() const { return myStats; }
@@ -142,13 +158,35 @@ namespace TemporalProver
             return 2 * static_cast<size_t>(std::abs(p)) - (p > 0 ? 2 : 1);
         }
 
+        // The solver prefers to make the literals true that it is told: in
+        // a step to or from a state with many literals of a set, one call
+        // says something about all of them.
+        struct Phases
+        {
+            CaDiCaL::Solver& solver;
+            std::vector<int> literals;
+            void add(int literal)
+            {
+                literals.push_back(literal);
+                solver.phase(literal);
+            }
+            void clear()
+            {
+                for (int literal : literals)
+                    solver.unphase(literal);
+                literals.clear();
+            }
+            ~Phases() { clear(); }
+        };
+
         // removes the literals that the steps of the pool refute
         void
-        refuteByPool(PLit goal);
+        refuteByPool(PLit goal, PLit waiting);
 
-        // makes mySet the greatest literal loop; false if stopped
+        // Makes mySet the greatest literal loop, or empties it if no waiting
+        // state has a literal of it; false if stopped
         bool
-        greatestLoop(PLit goal, unsigned long limit);
+        greatestLoop(PLit goal, PLit waiting, unsigned long limit);
 
         // the clauses not p of the result of search()
         std::vector<LiteralList>
@@ -179,15 +217,17 @@ namespace TemporalProver
 
         // The effort allowed: some hundredths of a second at first, then
         // at most about as much time again as the resolvents have taken
-        static unsigned long
-        allowed(unsigned long resolvents)
+        unsigned long
+        allowed(unsigned long resolvents) const
         {
-            return 1000000ul + 20ul * resolvents;
+            return myEffortBefore + 1000000ul + 20ul * resolvents;
         }
+        unsigned long myEffortBefore = 0;
 
         std::vector<LiteralList> myMembers;
         // the number of clauses when a goal was searched with no result
         std::map<PLit, size_t> myQuiet;
+        std::set<PLit> myImpossible;    // reported before
         LiteralLoopStatistics myStats;
     };
 
@@ -273,24 +313,26 @@ namespace TemporalProver
 
     template<typename ClauseSet>
     void
-    LiteralLoops<ClauseSet>::refuteByPool(PLit goal)
+    LiteralLoops<ClauseSet>::refuteByPool(PLit goal, PLit waiting)
     {
         while (!mySet.empty())
         {
-            // the steps to a state with the goal or without a literal of
-            // the set
+            // the steps from a waiting state to a state with the goal or
+            // without a literal of the set
             PoolBits leaving;
             for (size_t i = 0; i < poolWords; ++i)
             {
+                const std::uint64_t steps = myValid[i]
+                    & poolValues(myPoolX, waiting, i) & ~poolValues(myPoolX, goal, i);
                 const std::uint64_t toGoal = poolValues(myPoolY, goal, i);
                 std::uint64_t inSet = 0;
                 for (PLit p : mySet)
                 {
-                    if (!(myValid[i] & ~toGoal & ~inSet))
+                    if (!(steps & ~toGoal & ~inSet))
                         break;
                     inSet |= poolValues(myPoolY, p, i);
                 }
-                leaving[i] = myValid[i] & (toGoal | ~inSet);
+                leaving[i] = steps & (toGoal | ~inSet);
             }
             size_t kept = 0;
             for (PLit p : mySet)
@@ -312,44 +354,27 @@ namespace TemporalProver
 
     template<typename ClauseSet>
     bool
-    LiteralLoops<ClauseSet>::greatestLoop(PLit goal, unsigned long limit)
+    LiteralLoops<ClauseSet>::greatestLoop(PLit goal, PLit waiting, unsigned long limit)
     {
-        // all literals, but for those that no state has
+        // all literals, but for those that no waiting state has
         mySet.clear();
         myInSet.assign(2 * myPropositions.size(), 0);
         for (PLit k = 1; k <= static_cast<PLit>(myPropositions.size()); ++k)
         {
             for (PLit p : {k, -k})
             {
-                if (mySolver->fixed(xLit(p)) >= 0)
+                if (p != goal && p != -waiting && mySolver->fixed(xLit(p)) >= 0)
                 {
                     mySet.push_back(p);
                     myInSet[index(p)] = 1;
                 }
             }
         }
-        refuteByPool(goal);
+        refuteByPool(goal, waiting);
 
-        // The solver prefers steps between states with many literals of
-        // the set: they refute the most, or show that there is a loop.
-        struct Phases
-        {
-            CaDiCaL::Solver& solver;
-            std::vector<int> literals;
-            void add(int literal)
-            {
-                literals.push_back(literal);
-                solver.phase(literal);
-            }
-            void clear()
-            {
-                for (int literal : literals)
-                    solver.unphase(literal);
-                literals.clear();
-            }
-            ~Phases() { clear(); }
-        } phases{*mySolver, {}};
-
+        // steps between states with many literals of the set refute the
+        // most, or show that there is a loop
+        Phases phases{*mySolver, {}};
         std::vector<int> assumptions;
         // first without the steps to the goal, then without those to a
         // state without a literal of the set
@@ -357,7 +382,7 @@ namespace TemporalProver
         {
             while (!mySet.empty())
             {
-                assumptions.clear();
+                assumptions = {xLit(waiting), -xLit(goal)};
                 if (toGoal)
                 {
                     assumptions.push_back(yLit(goal));
@@ -376,10 +401,19 @@ namespace TemporalProver
                     phases.add(yLit(p));
                 }
                 if (solveWithOneOf(mySet, assumptions) == 20)
+                {
+                    // whatever the next state is like: then no waiting
+                    // state has a literal of the set
+                    bool always = true;
+                    for (size_t k = 2; k < assumptions.size() && always; ++k)
+                        always = !mySolver->failed(assumptions[k]);
+                    if (always)
+                        mySet.clear();
                     break;
+                }
                 const size_t before = mySet.size();
                 addToPool(stateAt(myX), stateAt(myY));
-                refuteByPool(goal);
+                refuteByPool(goal, waiting);
                 if (mySet.size() == before)
                     throw std::logic_error("literal loops: a step refutes nothing");
                 if (!mySet.empty() && effort() >= limit)
@@ -430,6 +464,55 @@ namespace TemporalProver
     }
 
     template<typename ClauseSet>
+    typename LiteralLoops<ClauseSet>::LiteralList
+    LiteralLoops<ClauseSet>::impossible(unsigned long resolvents)
+    {
+        LiteralList result;
+        const unsigned long limit = allowed(resolvents);
+        if (effort() >= limit)
+            return result;
+        updatePool();
+        for (const std::vector<PLit>& clause : myUniversalClauses)
+            if (clause.size() == 1)
+                myImpossible.insert(-clause[0]);
+        std::vector<PLit> open;
+        for (PLit k = 1; k <= static_cast<PLit>(myPropositions.size()); ++k)
+        {
+            for (PLit p : {k, -k})
+            {
+                bool seen = myImpossible.count(p) != 0;
+                for (size_t i = 0; i < poolWords && !seen; ++i)
+                    seen = (myValid[i] & poolValues(myPoolX, p, i)) != 0;
+                if (!seen)
+                    open.push_back(p);
+            }
+        }
+        // a step from a state with one of them, until there is none
+        Phases phases{*mySolver, {}};
+        while (!open.empty())
+        {
+            phases.clear();
+            for (PLit p : open)
+                phases.add(xLit(p));
+            if (solveWithOneOf(open, std::vector<int>()) == 20)
+                break;
+            const State x = stateAt(myX);
+            addToPool(x, stateAt(myY));
+            open.erase(std::remove_if(open.begin(), open.end(),
+                        [&x](PLit p) { return holds(p, x); }), open.end());
+            if (!open.empty() && effort() >= limit)
+                return result;
+        }
+        for (PLit p : open)
+        {
+            myImpossible.insert(p);
+            result.push_back(toLiteral(p));
+        }
+        myStats.impossible += result.size();
+        return result;
+    }
+
+    template<typename ClauseSet>
     std::vector<typename LiteralLoops<ClauseSet>::LiteralList>
     LiteralLoops<ClauseSet>::search(const Literal& l, const Literal& w,
             unsigned long resolvents)
@@ -452,24 +535,20 @@ namespace TemporalProver
         }
         ++myStats.searches;
         updatePool();
-        if (!greatestLoop(goal, limit))
+        if (!greatestLoop(goal, waiting, limit))
         {
             ++myStats.stopped;
             return result;
         }
         if (!mySet.empty())
-        {
             result = conclusions(goal, waiting);
-            ++myStats.found;
-            myStats.members += mySet.size();
-        }
         if (result.empty())
         {
             myQuiet[goal] = this->numberOfClauses();
         }
         else
         {
-            ++myStats.useful;
+            ++myStats.found;
             myStats.conclusions += result.size();
         }
         return result;
@@ -481,9 +560,10 @@ namespace TemporalProver
     {
         const std::ios_base::fmtflags flags = os.flags();
         const std::streamsize precision = os.precision();
-        os << "Literal loops: " << myStats.useful << " used (" << myStats.conclusions
-           << " conclusions), " << myStats.found << " found in " << myStats.searches
-           << " searches";
+        os << "Literal loops: " << myStats.found << " (" << myStats.conclusions
+           << " conclusions) in " << myStats.searches << " searches";
+        if (myStats.impossible)
+            os << ", literals false in every state: " << myStats.impossible;
         if (myStats.skipped + myStats.stopped)
             os << ", " << myStats.skipped + myStats.stopped << " searches given up";
         os << ", solver calls " << this->mySolverCalls << ", solver time "

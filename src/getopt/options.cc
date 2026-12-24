@@ -323,6 +323,21 @@ TRPPPOptions::TRPPPOptions(int argc, char** argv)
             reportFailure("--literal-loops needs --loop-conclusion=single or both\n");
         }
     }
+    myEarlyLoops = myLiteralLoops;
+    if(args_info.early_loops_given)
+    {
+        // without a value: on
+        const std::string value(args_info.early_loops_arg ? args_info.early_loops_arg : "on");
+        if(value != "on" && value != "off")
+        {
+            reportFailure("Illegal value for the \"early-loops\" option: " + value + "\n");
+        }
+        myEarlyLoops = (value == "on");
+        if(myEarlyLoops && !myLiteralLoops)
+        {
+            reportFailure("--early-loops needs --literal-loops\n");
+        }
+    }
     if(args_info.loop_limit_arg < 0)
     {
         reportFailure("--loop-limit must not be negative\n");

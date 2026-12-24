@@ -62,7 +62,7 @@ sets=("" "$R" "--loop-conclusion=dfk $R" "$R --FSR"
       "$R --loop-limit=1" "$R --loop-limit=5 --literal-loops=off --relevant-loops=lhs"
       "$R --select-by=DFS --induction-candidates=off --induction-aug=off --ordering=input")
 if [[ $cadical == yes ]]; then
-    sets+=("$R --induction" "$R --loop-search=frames"
+    sets+=("$R --induction" "$R --loop-search=frames" "$R --early-loops=off"
            "--no-lasso --counting=early --induction-candidates=off --induction-aug=off"
            "--no-lasso --counting=late --induction-candidates=off"
           "--no-lasso --counting=late --loop-search=frames --induction --loop-conclusion=single -p")
