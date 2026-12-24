@@ -34,18 +34,19 @@ These are definitions of new symbols. **Round rule**: from the m eventualities c
 ## 3. A counting certificate is a list of loops
 
 Let latches c_1..c_R count rounds. A certificate for "fewer than R rounds" is a clause set I that
-holds initially, is preserved by every step, and implies `not c_R`. Let I_j be I with c_1..c_j true
-and the other latches false, and I_R = false. Then
+holds initially, is preserved by every step, and excludes `c_R` in every state with a successor. Let
+I_j be I with c_1..c_j true and the other latches false. Then
 
 1. Init implies I_0;
-2. I_j, not q and a step imply I_j at the next moment;
-3. I_j, q and a step imply I_{j+1} at the next moment.
+2. for j < R: I_j, not q and a step imply I_j at the next moment;
+3. for j < R: I_j, q and a step imply I_{j+1} at the next moment;
+4. no state of I_R has a successor.
 
-**Theorem 1.** From 1 to 3 there is a temporal resolution refutation with R loops for q:
+**Theorem 1.** From 1 to 4 there is a temporal resolution refutation with R loops for q:
 `A_j = I_j and not q`, for j = R-1, ..., 0. [proved]
 
-*Proof.* Suppose I_{j+1} is already excluded, which is trivial for j = R-1. By 3 a state of I_j with q
-has no successor, so step resolution excludes it. By 2 every successor of A_j is in I_j, and since
+*Proof.* By 4 step resolution excludes I_R. Now let j < R and suppose I_{j+1} is already excluded. By 3 a
+state of I_j with q has no successor left, so step resolution excludes it. By 2 every successor of A_j is in I_j, and since
 I_j with q is excluded, it is in A_j. So A_j implies next(not q and A_j): a loop for q. Its
 conclusion excludes A_j, hence all of I_j. After j = 0, I_0 is excluded, and 1 gives the empty
 clause. QED
@@ -54,10 +55,18 @@ clause. QED
 encoding (`layers.py`), on O2formula 10, 100, 300 and 500, phltl_6_5, phltl_7_6, lift_b_l 4, 10, 17
 and 18, lift_l_5 and rozier P0.7N1L90_8. All hold. O2formula500 needs **one** loop.
 
+*Correction, 23 December 2026.* The first version took I_R = false, that is, it asked that I excludes
+c_R in every state. The rule only checks it in states with a successor, which is enough for models but
+not for that version of condition 3. Example: s initially, g always, next(not s), s or next(s), and
+sometime(g). The only step leads from s to a state without successor. `I = not c_1 or not s` is a
+certificate with R = 1, but the step from s completes a round, so 3 with I_1 = false fails.
+Condition 4 repairs this, still with R loops. `check_counting.py --layers` had the same gap and now
+checks 1 to 4. (It would have refused such a certificate, but the rule as built does not write one: its
+search looks for an invariant that excludes c_R everywhere. On the example it needs R = 2.)
+
 One point about condition 1: it needs the step clauses too, because an initial state without successor
-does not count. The induction rule's check already works like this, but the comment in
-`inductionrule.h` says "the initial and universal clauses imply every clause of I". A proof checker
-must include the step clauses, or the comment and the check should be changed.
+does not count. The induction rule's check works like this, and a proof checker must include the step
+clauses too.
 
 **What the proof looks like.** A_j is a CNF; as a disjunction of cubes it can be exponential. Two
 ways to write the step:
@@ -73,9 +82,13 @@ latch per eventuality and round, so mR loops for the original goals. That versio
 
 ## 4. Loops lower the bound
 
-**Theorem 2.** Suppose the paths of A from Init complete at most K rounds. After i passes, each of
+**Theorem 2.** Let A be saturated, so that every state has a successor. Suppose the paths of A from Init complete at most K rounds. After i passes, each of
 which applies the loop rule exactly (whole region H) for every eventuality in any order and
 saturates, the paths of the new database complete at most K - i rounds. [proved]
+
+(The proviso was added on 23 December 2026. Without it the claim holds only if a round may also be
+completed in a state without successor. Counting such rounds or not, as Section 3 does, makes no
+difference once A is saturated.)
 
 *Proof.* A state that survives the treatment of l_j has a non-empty path, in the state set before that
 step, to a state with r_j. Chain these paths backwards through one pass: from a surviving state there

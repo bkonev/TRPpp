@@ -63,9 +63,15 @@ namespace Proofs
             }
 
             void
-            line(const std::string& text)
+            text(const std::string& text)
             {
                 std::fwrite(text.data(), 1, text.size(), myFile);
+            }
+
+            void
+            line(const std::string& line)
+            {
+                text(line);
                 std::putc('\n', myFile);
             }
 
@@ -1574,25 +1580,51 @@ namespace Proofs
     }
 
     void
-    prepareFile(const std::string& file, const std::vector<OtherFile>& others)
+    prepareFiles(const std::vector<Output>& outputs, const std::vector<OtherFile>& others)
     {
-        for (const OtherFile& other : others)
-            if (!other.name.empty() && isSameFile(file, other.name))
-                throw Failure(file + " is the " + other.what);
-        if (isSpecial(file))
+        const auto refuse = [](const Output& output, const std::string& why)
+        { throw Failure(std::string(output.option) + ": " + why); };
+        // first look at all of them, then change something
+        for (size_t i = 0; i < outputs.size(); ++i)
         {
-            struct stat s;
-            if (stat(file.c_str(), &s) == 0 && S_ISDIR(s.st_mode))
-                throw Failure(file + " is a directory");
-            // (a pipe is not opened: that would wait for its reader)
-            if (access(file.c_str(), W_OK) != 0)
-                throw Failure("cannot write " + file + ": " + std::strerror(errno));
-            return;
+            const Output& output = outputs[i];
+            if (output.name.empty()) continue;
+            for (const OtherFile& other : others)
+                if (!other.name.empty() && isSameFile(output.name, other.name))
+                    refuse(output, output.name + " is the " + other.what);
+            for (size_t j = i + 1; j < outputs.size(); ++j)
+                if (!outputs[j].name.empty() && isSameFile(output.name, outputs[j].name))
+                    refuse(output, output.name + " is the file for " + outputs[j].option);
+            if (isSpecial(output.name))
+            {
+                struct stat s;
+                if (stat(output.name.c_str(), &s) == 0 && S_ISDIR(s.st_mode))
+                    refuse(output, output.name + " is a directory");
+                // (a pipe is not opened: that would wait for its reader)
+                if (access(output.name.c_str(), W_OK) != 0)
+                    refuse(output, "cannot write " + output.name + ": " + std::strerror(errno));
+                continue;
+            }
+            try
+            {
+                File test(output.name);
+            }
+            catch (const Failure& e)
+            {
+                refuse(output, e.what());
+            }
         }
-        {
-            File test(file);
-        }
-        std::remove(file.c_str());
+        for (const Output& output : outputs)
+            if (!output.name.empty() && !isSpecial(output.name))
+                std::remove(output.name.c_str());
+    }
+
+    void
+    writeText(const std::string& text, const std::string& file)
+    {
+        File out(file);
+        out.text(text);
+        out.finish();
     }
 
     unsigned long

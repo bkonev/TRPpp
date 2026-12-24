@@ -47,8 +47,10 @@ The threads run next to resolution, and the first answer wins. The counting rule
 of times. (`--counting=early` or `late` runs it before or during the search
 instead.) If it is the one to answer, `--counting-certificate=FILE` writes a
 certificate, which `tools/check_counting.py --input clauses.trp FILE` checks
-independently against the input. For answers by resolution only, use
-`--counting=off`.
+independently against the input. (As with `--proof` below, the file is refused
+at the start if it cannot be written or is one of the other files, an old one is
+removed, and the exit status is 4 if the certificate is lost.) For answers by
+resolution only, use `--counting=off`.
 
 ### Proofs and models
 

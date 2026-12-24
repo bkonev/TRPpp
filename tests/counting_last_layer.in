@@ -1,0 +1,7 @@
+and([
+or([s]),
+always(or([g])),
+always(or([next(not s)])),
+always(or([s, next(s)])),
+always(or([sometime(g)]))
+]).

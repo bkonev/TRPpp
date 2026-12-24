@@ -46,6 +46,7 @@
 #include "interrupthandler.h"
 #include "getopt/options.h"
 #include "ltl/translate.h"
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -151,20 +152,21 @@ int main(int argc, char **argv)
         TRPPPOptions cmdOptions(argc, argv);
         proofFile = cmdOptions.getProofFile();
         quiet = cmdOptions.isQuiet();
+        try
+        {
+            Proofs::prepareFiles({
+                    { "--proof", proofFile },
+                    { "--counting-certificate", cmdOptions.getCountingCertificate() } }, {
+                    { "input file", cmdOptions.getFileName() },
+                    { "order file", cmdOptions.getOrderFileName() } });
+        }
+        catch (const Proofs::Failure& e)
+        {
+            std::cerr << e.what() << std::endl;
+            return 1;
+        }
         if (!proofFile.empty())
         {
-            try
-            {
-                Proofs::prepareFile(proofFile, {
-                        { "input file", cmdOptions.getFileName() },
-                        { "order file", cmdOptions.getOrderFileName() },
-                        { "file for --counting-certificate", cmdOptions.getCountingCertificate() } });
-            }
-            catch (const Proofs::Failure& e)
-            {
-                std::cerr << "--proof: " << e.what() << std::endl;
-                return 1;
-            }
             Proofs::Log::current = &proofLog;
         }
 
@@ -389,12 +391,15 @@ int main(int argc, char **argv)
             std::cout << std::endl;
         }
         // end dumping
+        // (it has been reported that the certificate could not be written)
+        const int certificateStatus = prover.isCertificateLost() ? 4 : 0;
         if (!proofFile.empty())
         {
             if (result)
-                return Proofs::report("Proof", "steps", proofFile, quiet, [&]() {
+                return std::max(certificateStatus,
+                        Proofs::report("Proof", "steps", proofFile, quiet, [&]() {
                             return Proofs::writeRefutation(proofLog, proofFile);
-                        });
+                        }));
             // Saturation gives an answer, but no model. Two searches for one: the
             // lasso search goes on, and this thread builds one from the
             // saturated clause set. The time limit counts for both.
@@ -424,7 +429,7 @@ int main(int argc, char **argv)
 #endif
             return ModelWanted::fail(proofFile, failure);
         }
-        return 0;
+        return certificateStatus;
         }
         else
         {

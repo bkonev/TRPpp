@@ -85,6 +85,17 @@ namespace Exceptions
             os << "Parser failed with " << name << std::endl ; 
         }
     }; // class ParserFailure
+
+    // The whole input has been read, and one of its initial clauses is empty
+    class EmptyClauseInInput : public ParserException
+    {
+    public:
+        EmptyClauseInInput() {}
+        virtual void what (std::ostream& os) const
+        {
+            os << "Empty clause in the input\n";
+        }
+    };
 } // namespace Exceptions
 
 namespace Parsers
@@ -217,6 +228,10 @@ namespace Parsers
                 throw;
             }
             closeInputFiles();
+            if (myParseOk && myBuilder.isEmptyInitialClause())
+            {
+                throw EmptyClauseInInput();
+            }
             myBuildingObj = trp_parse_result;
         }
 

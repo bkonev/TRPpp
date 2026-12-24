@@ -20,8 +20,9 @@ With --layers it also checks the translation into temporal resolution
 (doc/hybrid_ideas/E_counting_and_loops.md, Theorem 1): with I_j the invariant
 with the latches c_1..c_j true and the others false, I_0 holds initially, and
 from I_j a step without a completed round stays in I_j, and a step with one
-reaches I_{j+1} (I_R is false). Then each I_j and not q is a loop for the
-round signal q, and R loop conclusions refute the database.
+reaches I_{j+1}; and no state of I_R has a successor. Then step resolution
+excludes I_R, each I_j and not q is a loop for the round signal q once I_{j+1}
+is excluded, and R loop conclusions refute the database.
 
 Before saturation the waiting literals are the rule's own (cnt_w<j>), defined
 from the eventuality clauses listed in the certificate; the checker rebuilds
@@ -328,13 +329,14 @@ def main():
         lb = enc.database(loops, initial=False)
         li = enc.database(loops, initial=True)
         q = enc.lit(prefix + '_q', 0)
-        layers = [layer(inv, j, latch_index) for j in range(R)]
+        layers = [layer(inv, j, latch_index) for j in range(R + 1)]
         ok = unsatisfiable(a.solver, li + enc.negation(layers[0], 0))
         for j in range(R):
             here = [enc.clause(c, 0) for c in layers[j]]
             ok = ok and unsatisfiable(a.solver, lb + here + [[-q]] + enc.negation(layers[j], 1))
-            nxt = enc.negation(layers[j + 1], 1) if j + 1 < R else []
-            ok = ok and unsatisfiable(a.solver, lb + here + [[q]] + nxt)
+            ok = ok and unsatisfiable(a.solver, lb + here + [[q]] + enc.negation(layers[j + 1], 1))
+        # the last layer may have states, but none with a successor
+        ok = ok and unsatisfiable(a.solver, lb + [enc.clause(c, 0) for c in layers[R]])
         results.append(('layers (%d loops for %s)' % (R, prefix + '_q'), ok))
 
     for name, ok in results:

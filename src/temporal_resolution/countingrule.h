@@ -20,7 +20,6 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
-#include <fstream>
 #include <iostream>
 #include <new>
 #include <set>
@@ -32,6 +31,7 @@
 #include <vector>
 #include <cadical.hpp>
 #include "getopt/options.h"
+#include "proof/writer.h"
 #include "temporal_resolution/inductionrule.h"
 
 namespace TemporalProver
@@ -54,6 +54,7 @@ namespace TemporalProver
         bool rejected = false;          // the final check failed: nothing concluded
         bool checkStopped = false;      // no time for the final check
         bool certificateWritten = false;
+        bool certificateLost = false;   // asked for, but not written
         bool concluded = false;
         double seconds = 0;
     };
@@ -102,7 +103,8 @@ namespace TemporalProver
     //
     // A certificate in this form translates into a temporal resolution
     // refutation with R loops for the derived eventuality q: cut I by the
-    // value of the counter into layers I_0..I_{R-1}; each I_j and not q is
+    // value of the counter into layers I_0..I_R; no state of I_R has a
+    // successor, so step resolution excludes it, and each I_j and not q is
     // a loop once I_{j+1} is excluded (doc/hybrid_ideas/E_counting_and_loops.md,
     // Theorem 1). tools/check_counting.py checks a written certificate,
     // and these layer conditions, independently.
@@ -250,6 +252,13 @@ namespace TemporalProver
                 const std::vector<Eventuality>& eventualities,
                 const std::vector<InputClause>& clauses,
                 const std::set<long>& premises, const std::vector<Cube>& invariant);
+
+        std::string
+        certificateText(const Counter& k,
+                const std::vector<std::pair<PLit, PLit>>& goals,
+                const std::vector<Eventuality>& eventualities,
+                const std::vector<InputClause>& clauses,
+                const std::set<long>& premises, const std::vector<Cube>& invariant) const;
     };
 
     template<typename ClauseSet>
@@ -373,9 +382,17 @@ namespace TemporalProver
             myNames.push_back(p.getName());
             myProof.propositions.push_back(static_cast<Proofs::Lit>(p.getId()));
         }
+        // cnt_w<j>, cnt_e<j>, cnt_d<j>, cnt_q and cnt_c<i> must all be new, so
+        // no name of the certificate may begin as they do
         myPrefix = "cnt";
-        while (PropositionalProver::GenericSymbol::isKnown(myPrefix + "_q"))
-            myPrefix += "_";
+        for (size_t i = 0; i < myNames.size(); ++i)
+        {
+            if (myNames[i].compare(0, myPrefix.size() + 1, myPrefix + "_") == 0)
+            {
+                myPrefix += "_";
+                i = static_cast<size_t>(-1); // look at all of them again
+            }
+        }
     }
 
     template<typename ClauseSet>
@@ -576,7 +593,7 @@ namespace TemporalProver
 
     // The certificate, one item per line; literals are names, with "-" for
     // negation. The counter symbols get the names cnt_w<j>, cnt_e<j>, cnt_d<j>,
-    // cnt_q and cnt_c<i> (with "_" added if the input uses such names).
+    // cnt_q and cnt_c<i> (with more "_" if a name of the input begins with cnt_).
     //   rounds R
     //   goal <l_j> <w_j>                       one per eventuality literal
     //   eventuality <D literals> | <l>         the eventuality clauses that
@@ -596,12 +613,32 @@ namespace TemporalProver
             const std::vector<InputClause>& clauses,
             const std::set<long>& premises, const std::vector<Cube>& invariant)
     {
-        std::ofstream os(file.c_str());
-        if (!os)
+        myStats.certificateLost = true; // until it is there
+        try
         {
-            std::cerr << "Cannot write the counting certificate to " << file << std::endl;
-            return;
+            Proofs::writeText(certificateText(k, goals, eventualities, clauses, premises, invariant), file);
+            myStats.certificateWritten = true;
+            myStats.certificateLost = false;
         }
+        catch (const Proofs::Failure& e)
+        {
+            std::cerr << "NO CERTIFICATE WRITTEN: " << e.what() << std::endl;
+        }
+        catch (const std::bad_alloc&)
+        {
+            std::cerr << "NO CERTIFICATE WRITTEN: not enough memory" << std::endl;
+        }
+    }
+
+    template<typename ClauseSet>
+    std::string
+    CountingRule<ClauseSet>::certificateText(
+            const Counter& k, const std::vector<std::pair<PLit, PLit>>& goals,
+            const std::vector<Eventuality>& eventualities,
+            const std::vector<InputClause>& clauses,
+            const std::set<long>& premises, const std::vector<Cube>& invariant) const
+    {
+        std::ostringstream os;
         const std::string& prefix = myPrefix;
         auto name = [&](PLit p) {
             const int a = std::abs(p);
@@ -659,7 +696,7 @@ namespace TemporalProver
             os << "\n";
         }
         os << "target " << name(k.c(k.R)) << "\n";
-        myStats.certificateWritten = static_cast<bool>(os);
+        return os.str();
     }
 
     // The counting rule next to the prover, in a thread of its own

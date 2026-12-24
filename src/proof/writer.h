@@ -39,11 +39,19 @@ namespace Proofs
         std::string name;
     };
 
-    // At the start of a run: throws Failure if the file cannot be written or is
-    // one of the others, before time is spent on the search, and removes an old
-    // proof, which must not be taken for one of this run
+    // a file that an option asks to write
+    struct Output
+    {
+        const char* option;     // for messages
+        std::string name;       // empty if not given
+    };
+
+    // At the start of a run: throws Failure if one of the outputs cannot be
+    // written, or is one of the others or another output, before time is spent on
+    // the search. Nothing is changed then. Otherwise removes old files of these
+    // names, which must not be taken for the results of this run
     void
-    prepareFile(const std::string& file, const std::vector<OtherFile>& others);
+    prepareFiles(const std::vector<Output>& outputs, const std::vector<OtherFile>& others);
 
     // Each writes the file under another name and renames it when it is
     // complete, and returns the number of facts or states in it. Every step of a
@@ -74,6 +82,10 @@ namespace Proofs
             return 4;
         }
     }
+
+    // writes any other text in this way
+    void
+    writeText(const std::string& text, const std::string& file);
 
     // the refutation that ends with log.getContradiction()
     unsigned long

@@ -903,7 +903,8 @@ namespace TemporalProver
     // the candidate clauses such that, with J the clauses given as
     // invariant (an inductive set, or empty),
     //   (initiation)  the initial and universal clauses imply every
-    //                 clause of K, and
+    //                 clause of K (the final check may use more: see the
+    //                 induction rule above), and
     //   (consecution) J, K, the universal clauses and the step clauses,
     //                 with the universal clauses at the next moment,
     //                 imply every clause of K at the next moment.

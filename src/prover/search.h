@@ -131,6 +131,19 @@ namespace TemporalProver
 #endif
         }
 
+        // the counting rule has answered, but its certificate
+        // (--counting-certificate) could not be written
+        bool
+        isCertificateLost() const
+        {
+#ifdef TRP_HAVE_CADICAL
+            return (myCountingEarly && myCountingEarly->getStatistics().certificateLost)
+                || (myCounting && myCounting->getStatistics().certificateLost);
+#else
+            return false;
+#endif
+        }
+
         // prints the profiling counters (--profile)
         void
         outputProfile(std::ostream& os) const
@@ -267,12 +280,13 @@ namespace TemporalProver
                         std::cout << "Profile: counting-rounds "
                             << rule.getStatistics().rounds << std::endl;
                     std::cout.flush();
+                    const int status = rule.getStatistics().certificateLost ? 4 : 0;
                     if (proofFile.empty())
-                        std::_Exit(0);
+                        std::_Exit(status);
                     // only the clauses of the input, which nobody changes
-                    std::_Exit(Proofs::report("Proof", "steps", proofFile, quiet, [&rule, &proofFile]() {
+                    std::_Exit(std::max(status, Proofs::report("Proof", "steps", proofFile, quiet, [&rule, &proofFile]() {
                                 return Proofs::writeCounting(*Proofs::Log::current, rule.getProof(), proofFile);
-                            }));
+                            })));
                 });
         }
         if (options.isCountingEarly())
@@ -391,10 +405,11 @@ namespace TemporalProver
             // and the rule works on it exactly as before augmentation:
             // it looks for a set I of clauses, now possibly with waiting
             // literals, such that the initial and universal clauses imply
-            // I, and I with the universal and step clauses implies I at
-            // the next moment. Then I holds at every moment of every
-            // model of the current clause set, whatever its waiting
-            // literals do, so adding always(I) changes no model: the
+            // I (in every initial state with a successor), and I with the
+            // universal and step clauses implies I at the next moment. Then
+            // I holds at every moment of every model of the current clause
+            // set, whatever its waiting literals do, so adding always(I)
+            // changes no model: the
             // models of the augmented set are the canonical expansions
             // of the models of the input and more, and all later
             // reasoning (loop conclusions included) is about this set.

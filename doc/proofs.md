@@ -118,7 +118,8 @@ An answer must not come without its proof quietly:
   proof of a run that was stopped;
 - a folder is refused in the same way, and so is the input file, the order file
   (`-o`) or the file for `--counting-certificate`, under whatever name: nothing
-  is removed or overwritten then;
+  is removed or overwritten then. All this holds for the file of
+  `--counting-certificate` too;
 - the file has its name only when it is complete. Until then it is a new file
   `FILE.part-<process id>`, which is left behind only if the run is killed while
   it writes;

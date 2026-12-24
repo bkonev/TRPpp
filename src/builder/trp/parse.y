@@ -85,13 +85,18 @@ order: /*no order given*/
          }
      ;
 
-formula: TOK_CONJ TOK_LPAR TOK_LBRACKET list_of_snf_clauses TOK_RBRACKET TOK_RPAR TOK_DOT
+formula: TOK_CONJ
            {
+	       /* here, before any clause is built: what an order file says
+	          about clauses must not count for the problem */
 	       if(orderFileGiven)
 	       {
-	          throw("Order file may not contain anything but \"order\" sentance\n");
+	          throw("The order file may contain nothing but order(...).");
 	       }
-	       $$ = $4;
+	   }
+         TOK_LPAR TOK_LBRACKET list_of_snf_clauses TOK_RBRACKET TOK_RPAR TOK_DOT
+           {
+	       $$ = $5;
 	   }
        ;
 

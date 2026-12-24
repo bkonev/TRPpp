@@ -60,16 +60,6 @@ namespace Exceptions
             os << "Type missmatch with " << name << std::endl ;
         }
     }; // class TypeMissmatch
-
-    class EmptyClauseInInput : public BuilderException
-    {
-    public:
-        EmptyClauseInInput() {}
-        virtual void what (std::ostream& os) const
-        {
-            os << "Empty clause in the input\n";
-        }
-    };
 } // namespace Exceptions
 
 namespace Builders
@@ -89,7 +79,12 @@ namespace Builders
             typedef typename ClauseSet::Proposition Proposition;
             typedef typename ClauseSet::Provenance Provenance;
 
+            // was there an initial clause without literals?
+            bool
+            isEmptyInitialClause() const { return myEmptyInitialClause; }
+
         private:
+            mutable bool myEmptyInitialClause = false;
             mutable std::vector<std::unique_ptr<building_obj>> arena_;
 
             template <typename T, typename... Args>
@@ -273,8 +268,9 @@ namespace Builders
                 literallist_obj* pll = dynamic_cast<literallist_obj*>(o);
                 if (!pll)
                     throw TypeMissmatch("Initial clause: Literal List");
-                // a dirty hack to check if the empty clause is in the input
-                if (pll->ll.begin() == pll->ll.end()) {throw EmptyClauseInInput();}
+                // to be reported when the rest of the input is read, which
+                // may turn out not to be a problem at all
+                if (pll->ll.begin() == pll->ll.end()) myEmptyInitialClause = true;
                 // do the job
                 return make_obj<initclause_obj>(ClauseSet::make_iclause(pll->ll, Provenance::inputInitial));
             }

@@ -62,7 +62,23 @@ orders=$(mktemp)
 echo 'order(d,c,b,a).' > "$orders"
 check "-o comes before --ordering" "d, c, b, a" \
     "$(echo "$ORDERED" | order --ordering=product -o "$orders")"
+# whatever is wrong with an order file, it says nothing about the problem
+for wrong in 'order(p). and([or([])]).' 'and([or([])]).' 'and([always(or([]))]).' \
+             'and([or([p])]).' 'order(p). and([or([]), or([' 'order(p). and' 'order(p' '?'; do
+    echo "$wrong" > "$orders"
+    for how in "" --ordering=input; do
+        check "an order file with '$wrong' $how gives no answer" " 1" \
+            "$(first -o "$orders" $how tests/anatoli.in) $(status -o "$orders" $how tests/anatoli.in)"
+    done
+done
 rm -f "$orders"
+# an empty clause refutes a problem, not something else that contains one
+for how in input degree product; do
+    check "an empty clause with --ordering=$how" Unsatisfiable \
+        "$(echo 'and([or([p]), or([]), or([q])]).' | first --ordering=$how --snf /dev/stdin)"
+    check "an empty clause and a syntax error with --ordering=$how" "" \
+        "$(echo 'and([or([]), or([p,,q])]).' | first --ordering=$how --snf /dev/stdin)"
+done
 
 # input from a pipe, which can be read only once
 check "SNF from a pipe" Satisfiable "$(cat tests/anatoli.in | first --no-lasso -q /dev/stdin)"
@@ -147,8 +163,44 @@ if [[ $cadical == yes ]]; then
             check "certificate of another input ($run)" 1 $?
             : > "$cert"
         done
-        rm -f "$cert"
+        # the last layer of this certificate has a state, but without a successor
+        python3 tools/check_counting.py --layers --input tests/counting_last_layer.in \
+            tests/counting_last_layer.cert >/dev/null 2>&1
+        check "certificate with a state in the last layer" 0 $?
+        # the names of the counter are new, whatever the input uses
+        renamed=$(mktemp)
+        for name in cnt_w0 cnt_e0 cnt_d0 cnt_q cnt_c1 cnt__c1 cnt_other; do
+            sed "s/lp/$name/g" tests/counting_invariant.in > "$renamed"
+            "$BIN" --no-lasso --counting=early --counting-certificate="$cert" "$renamed" >/dev/null 2>&1
+            python3 tools/check_counting.py --layers --input "$renamed" "$cert" >/dev/null 2>&1
+            check "certificate for an input with $name" 0 $?
+        done
+        rm -f "$cert" "$renamed"
     fi
+    # the file for the certificate: never one of the others, and a failure
+    # does not go unnoticed
+    dir=$(mktemp -d)
+    cp tests/counting_invariant.in "$dir/in"
+    ln -s in "$dir/soft"; ln "$dir/in" "$dir/hard"; mkdir "$dir/folder"
+    echo 'order(p).' > "$dir/order"; echo old > "$dir/old"
+    E="-q --no-lasso --counting=early"
+    for file in in ./in soft hard folder no/such/file; do
+        check "the certificate in $file is refused" " 1" \
+            "$(first $E --counting-certificate="$dir/$file" "$dir/in") $(status $E --counting-certificate="$dir/$file" "$dir/in")"
+    done
+    check "the certificate in the order file is refused" 1 \
+        "$(status $E --counting-certificate="$dir/order" -o "$dir/order" "$dir/in")"
+    check "a refusal changes nothing" "old same" \
+        "$(status $E --proof="$dir/old" --counting-certificate="$dir/in" "$dir/in" >/dev/null; cat "$dir/old") $(cmp -s "$dir/in" tests/counting_invariant.in && echo same)"
+    status --no-lasso --counting=off --counting-certificate="$dir/old" "$dir/in" >/dev/null
+    check "an old certificate does not survive a run without one" no "$([[ -e "$dir/old" ]] && echo yes || echo no)"
+    if [[ -w /dev/full ]]; then
+        for when in early thread; do
+            check "a certificate that is lost, --counting=$when" "Unsatisfiable 4" \
+                "$(first -q ${THREAD%=thread}=$when --counting-certificate=/dev/full tests/counting_thread.in) $(status ${THREAD%=thread}=$when --counting-certificate=/dev/full tests/counting_thread.in)"
+        done
+    fi
+    rm -rf "$dir"
     check "lasso finds a model" Satisfiable "$(first --lasso-only 10 tests/anatoli.in)"
     check "lasso without a model" Unknown "$(first --lasso-only 10 tests/loop_search5.in)"
     check "lasso-only keeps the time limit" 3 \

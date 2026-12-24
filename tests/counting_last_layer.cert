@@ -1,0 +1,26 @@
+c Written by hand: a certificate for counting_last_layer.in with one round.
+c In the last layer (cnt_c1 true) it has the state without s, which has no successor.
+rounds 1
+goal g cnt_w0
+eventuality | g
+premise 1 step | -s
+premise 2 universal g |
+premise 3 step s | s
+counter universal cnt_w0 g |
+counter step -cnt_w0 | cnt_w0 g
+counter universal -cnt_e0 -cnt_w0 cnt_d0 g |
+counter universal -cnt_d0 cnt_e0 |
+counter universal cnt_e0 cnt_w0 |
+counter universal -g cnt_e0 |
+counter universal -cnt_q cnt_e0 |
+counter initial -cnt_d0 |
+counter step -cnt_e0 cnt_q | cnt_d0
+counter step -cnt_q | -cnt_d0
+counter step cnt_e0 | -cnt_d0
+counter universal -cnt_e0 cnt_q |
+counter initial -cnt_c1 |
+counter step -cnt_c1 | cnt_c1
+counter step -cnt_q | cnt_c1
+counter step cnt_c1 cnt_q | -cnt_c1
+invariant -cnt_c1 -s
+target cnt_c1
