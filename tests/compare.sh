@@ -34,7 +34,7 @@ for line in base.read_text(encoding='utf-8').splitlines():
 new_snapshot = pathlib.Path(os.environ['NEW_SNAPSHOT'])
 
 # The options are pinned, so that a new default does not change the counts
-OPTIONS = ['--no-lasso', '--counting=off', '--select-by=DFS', '--induction-candidates=off', '--induction-aug=off', '--relevant-loops=off', '--ordering=input', '--loop-limit=0', '--literal-loops=off']
+OPTIONS = ['--no-lasso', '--counting=off', '--select-by=DFS', '--induction-candidates=off', '--induction-aug=off', '--relevant-loops=off', '--ordering=input', '--loop-limit=0', '--literal-loops=off', '--shorten=off']
 
 def run(item):
     test_rel, rec = item

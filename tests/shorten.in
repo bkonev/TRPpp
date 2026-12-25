@@ -1,0 +1,15 @@
+% A state with a and b has no successor: that takes all four step clauses.
+% --shorten finds it with the first of them, and puts "not a or not b" in
+% its place. In the same way, "c or d" follows from the two clauses with e.
+and([
+or([a, c]),
+or([a, d]),
+or([b]),
+always(or([not a, not b, next(p), next(q)])),
+always(or([not a, not b, next(not p), next(q)])),
+always(or([not a, not b, next(p), next(not q)])),
+always(or([not a, not b, next(not p), next(not q)])),
+always(or([c, d, e])),
+always(or([c, d, not e])),
+always(or([not c, not d]))
+]).

@@ -22,7 +22,7 @@ clause. The recording is cheap, since the parents are known when a clause is
 made. But some of the steps of TRP++ have no two parents: a loop conclusion
 rests on a saturation of its own, and the clauses of the SAT-based rules
 (induction, counting, the frame search, literal loops, literals that are false
-in every state) come from solver calls.
+in every state, shortened clauses) come from solver calls.
 
 **Leave a trail, as SAT solvers do.** DRAT files list the clauses learned and
 leave it to the checker to find out why each follows. Writing is cheap, but
@@ -66,7 +66,8 @@ With `--proof`, [log.h](../src/proof/log.h):
 - for a loop, the last iteration of the search only, and of that only what the
   loop needs, with 12 bytes for a step. Earlier iterations and searches that
   find no loop leave nothing;
-- for the SAT-based rules, the invariant, loop or literal found, not how.
+- for the SAT-based rules, the invariant, loop, literal or shorter clause found,
+  not how.
 
 [writer.cc](../src/proof/writer.cc) makes the proof. Every step is checked, by
 the checker's rule, before it is written, and every model is evaluated on the

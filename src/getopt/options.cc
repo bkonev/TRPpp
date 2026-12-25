@@ -338,6 +338,27 @@ TRPPPOptions::TRPPPOptions(int argc, char** argv)
             reportFailure("--early-loops needs --literal-loops\n");
         }
     }
+#ifdef TRP_HAVE_CADICAL
+    myShorten = true;
+#else
+    myShorten = false;
+#endif
+    if(args_info.shorten_given)
+    {
+        // without a value: on
+        const std::string value(args_info.shorten_arg ? args_info.shorten_arg : "on");
+        if(value != "on" && value != "off")
+        {
+            reportFailure("Illegal value for the \"shorten\" option: " + value + "\n");
+        }
+        myShorten = (value == "on");
+#ifndef TRP_HAVE_CADICAL
+        if(myShorten)
+        {
+            reportFailure("--shorten needs a TRP++ built with CaDiCaL\n");
+        }
+#endif
+    }
     if(args_info.loop_limit_arg < 0)
     {
         reportFailure("--loop-limit must not be negative\n");

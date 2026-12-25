@@ -16,7 +16,9 @@
 
 #ifdef TRP_HAVE_CADICAL
 
+#include <array>
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <memory>
 #include <unordered_map>
@@ -30,12 +32,13 @@
 namespace TemporalProver
 {
     // The base of the loop searches that use a SAT solver (FrameSearch,
-    // LiteralLoops). One incremental CaDiCaL instance holds the two-slice
-    // relation T(x,y) of the clause set: every universal clause over x and
-    // over y, and now(c)(x) or next(c)(y) for every step clause c. The clause
-    // set only grows in the sense of doc/pdr/TRP_PDR_hybrid_proofs.tex,
-    // Lemma frameops(3) (a deleted clause is implied by the clauses that
-    // replace it), so clauses are only ever added to the solver.
+    // LiteralLoops) and of Shortening. One incremental CaDiCaL instance holds
+    // the two-slice relation T(x,y) of the clause set: every universal clause
+    // over x and over y, and now(c)(x) or next(c)(y) for every step clause c.
+    // The clause set only grows in the sense of
+    // doc/pdr/TRP_PDR_hybrid_proofs.tex, Lemma frameops(3) (a deleted clause is
+    // implied by the clauses that replace it), so clauses are only ever added
+    // to the solver.
     template<typename ClauseSet>
     class StepRelation
     {
@@ -48,6 +51,10 @@ namespace TemporalProver
         void
         sync(const ClauseSet& clauseSet);
 
+        // gives the solver this clause of the clause set, unless it has seen it
+        void
+        add(const typename ClauseSet::internal_clause_rep& clause);
+
     protected:
         // A literal over the propositions known to the search: +(k+1) or
         // -(k+1) for proposition number k
@@ -59,6 +66,53 @@ namespace TemporalProver
         {
             std::vector<PLit> now;
             std::vector<PLit> next;
+        };
+
+        // Steps x, y that the solver has given, for questions that one of
+        // them may answer without another call: step number k is bit k of
+        // the values of the propositions at x and at y. When there are
+        // too many, a new step takes the place of an old one.
+        template<std::size_t numberOfWords>
+        class Pool
+        {
+        public:
+            static constexpr std::size_t words = numberOfWords;
+            typedef std::array<std::uint64_t, words> Bits;
+
+            Pool() { myValid.fill(0); }
+
+            // Which steps are there, and satisfy all clauses (of the last
+            // update)?
+            std::uint64_t valid(std::size_t word) const { return myValid[word]; }
+
+            // the steps with p at x, and at y
+            std::uint64_t atX(PLit p, std::size_t word) const { return values(myX, p, word); }
+            std::uint64_t atY(PLit p, std::size_t word) const { return values(myY, p, word); }
+
+            // for the propositions and clauses that are new since the last
+            // update: drops the steps they exclude
+            void
+            update(std::size_t propositions,
+                    const std::vector<std::vector<PLit>>& universals,
+                    const std::vector<Step>& steps);
+
+            void
+            add(const State& x, const State& y);
+
+        private:
+            std::vector<Bits> myX;
+            std::vector<Bits> myY;
+            Bits myValid;
+            std::size_t myNext = 0;
+            std::size_t myUniversals = 0;   // clauses the steps are checked with
+            std::size_t mySteps = 0;
+
+            static std::uint64_t
+            values(const std::vector<Bits>& at, PLit p, std::size_t word)
+            {
+                const std::uint64_t v = at[std::abs(p) - 1][word];
+                return p > 0 ? v : ~v;
+            }
         };
 
         struct Terminator : public CaDiCaL::Terminator
@@ -132,6 +186,11 @@ namespace TemporalProver
         solve(const std::vector<int>& assumptions,
                 const std::vector<int>& constraint = std::vector<int>());
 
+        // The same without a constraint, but 0 if the solver has not
+        // answered after this many conflicts, or is interrupted
+        int
+        solveWithin(int conflicts, const std::vector<int>& assumptions);
+
         // the state that the last satisfiable call gives to x or y
         // (stateAt(myX), stateAt(myY))
         State
@@ -177,69 +236,75 @@ namespace TemporalProver
         for (typename ClauseSet::const_internal_rep_iterator i = clauseSet.begin();
                 i != clauseSet.end(); ++i)
         {
-            const typename ClauseSet::internal_clause_rep& clause = *i;
-            if (clause->size() == 0)
-                continue;
-            if (!myAddedClauses.insert(static_cast<long>(clause->getId())).second)
-                continue;
-            bool universal = false;
-            bool step = false;
-            Step parts;
-            for (typename ClauseSet::clause_const_iterator j = clause->begin();
-                    j != clause->end(); ++j)
-            {
-                // Attribute::operator== depends on the inference mode, so
-                // compare the types
-                const PropositionalProver::Attribute::AttributeType a =
-                    j->getAttribute().getType();
-                if (a == PropositionalProver::Attribute::universal)
-                {
-                    universal = true;
-                    parts.now.push_back(toPLit(*j));
-                }
-                else if (a == PropositionalProver::Attribute::step_now)
-                {
-                    step = true;
-                    parts.now.push_back(toPLit(*j));
-                }
-                else if (a == PropositionalProver::Attribute::step_next)
-                {
-                    step = true;
-                    parts.next.push_back(toPLit(*j));
-                }
-                else
-                {
-                    // initial clauses play no part in loop search
-                    universal = step = false;
-                    break;
-                }
-            }
-            // a step clause whose next part is empty is universal (in
-            // normal mode TRP++ identifies step_now and universal)
-            if (step && parts.next.empty())
+            add(*i);
+        }
+    }
+
+    template<typename ClauseSet>
+    void
+    StepRelation<ClauseSet>::add(const typename ClauseSet::internal_clause_rep& clause)
+    {
+        if (clause->size() == 0)
+            return;
+        if (!myAddedClauses.insert(static_cast<long>(clause->getId())).second)
+            return;
+        bool universal = false;
+        bool step = false;
+        Step parts;
+        for (typename ClauseSet::clause_const_iterator j = clause->begin();
+                j != clause->end(); ++j)
+        {
+            // Attribute::operator== depends on the inference mode, so
+            // compare the types
+            const PropositionalProver::Attribute::AttributeType a =
+                j->getAttribute().getType();
+            if (a == PropositionalProver::Attribute::universal)
             {
                 universal = true;
-                step = false;
+                parts.now.push_back(toPLit(*j));
             }
-            if (universal)
+            else if (a == PropositionalProver::Attribute::step_now)
             {
-                for (PLit p : parts.now)
-                    mySolver->add(xLit(p));
-                mySolver->add(0);
-                for (PLit p : parts.now)
-                    mySolver->add(yLit(p));
-                mySolver->add(0);
-                myUniversalClauses.push_back(parts.now);
+                step = true;
+                parts.now.push_back(toPLit(*j));
             }
-            else if (step)
+            else if (a == PropositionalProver::Attribute::step_next)
             {
-                for (PLit p : parts.now)
-                    mySolver->add(xLit(p));
-                for (PLit p : parts.next)
-                    mySolver->add(yLit(p));
-                mySolver->add(0);
-                mySteps.push_back(parts);
+                step = true;
+                parts.next.push_back(toPLit(*j));
             }
+            else
+            {
+                // initial clauses say nothing about steps
+                universal = step = false;
+                break;
+            }
+        }
+        // a step clause whose next part is empty is universal (in
+        // normal mode TRP++ identifies step_now and universal)
+        if (step && parts.next.empty())
+        {
+            universal = true;
+            step = false;
+        }
+        if (universal)
+        {
+            for (PLit p : parts.now)
+                mySolver->add(xLit(p));
+            mySolver->add(0);
+            for (PLit p : parts.now)
+                mySolver->add(yLit(p));
+            mySolver->add(0);
+            myUniversalClauses.push_back(parts.now);
+        }
+        else if (step)
+        {
+            for (PLit p : parts.now)
+                mySolver->add(xLit(p));
+            for (PLit p : parts.next)
+                mySolver->add(yLit(p));
+            mySolver->add(0);
+            mySteps.push_back(parts);
         }
     }
 
@@ -268,6 +333,106 @@ namespace TemporalProver
             // interrupted (time limit or a signal): report it, then retry
             SignalHandling::processPending();
         }
+    }
+
+    template<typename ClauseSet>
+    int
+    StepRelation<ClauseSet>::solveWithin(int conflicts, const std::vector<int>& assumptions)
+    {
+        for (int a : assumptions)
+            mySolver->assume(a);
+        mySolver->limit("conflicts", conflicts);    // for one call
+        ++mySolverCalls;
+        const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+        const int result = mySolver->solve();
+        mySolverSeconds += std::chrono::duration<double>(
+                std::chrono::steady_clock::now() - start).count();
+        if (result != 10 && result != 20)
+        {
+            SignalHandling::processPending();
+            return 0;
+        }
+        return result;
+    }
+
+    template<typename ClauseSet>
+    template<std::size_t numberOfWords>
+    void
+    StepRelation<ClauseSet>::Pool<numberOfWords>::update(std::size_t propositions,
+            const std::vector<std::vector<PLit>>& universals, const std::vector<Step>& steps)
+    {
+        if (myX.size() < propositions)
+        {
+            // the old steps have no values for the new propositions
+            myX.resize(propositions);
+            myY.resize(propositions);
+            myValid.fill(0);
+        }
+        for (; myUniversals < universals.size(); ++myUniversals)
+        {
+            for (std::size_t i = 0; i < words; ++i)
+            {
+                std::uint64_t x = 0, y = 0;
+                for (PLit p : universals[myUniversals])
+                {
+                    x |= atX(p, i);
+                    y |= atY(p, i);
+                }
+                myValid[i] &= x & y;
+            }
+        }
+        for (; mySteps < steps.size(); ++mySteps)
+        {
+            const Step& clause = steps[mySteps];
+            for (std::size_t i = 0; i < words; ++i)
+            {
+                std::uint64_t satisfied = 0;
+                for (PLit p : clause.now)
+                    satisfied |= atX(p, i);
+                for (PLit p : clause.next)
+                    satisfied |= atY(p, i);
+                myValid[i] &= satisfied;
+            }
+        }
+    }
+
+    template<typename ClauseSet>
+    template<std::size_t numberOfWords>
+    void
+    StepRelation<ClauseSet>::Pool<numberOfWords>::add(const State& x, const State& y)
+    {
+        // a free place, or the places in turn
+        std::size_t place = 64 * words;
+        for (std::size_t i = 0; i < words && place == 64 * words; ++i)
+        {
+            for (std::size_t bit = 0; bit < 64 && ~myValid[i]; ++bit)
+            {
+                if (!(myValid[i] >> bit & 1))
+                {
+                    place = 64 * i + bit;
+                    break;
+                }
+            }
+        }
+        if (place == 64 * words)
+        {
+            place = myNext;
+            myNext = (myNext + 1) % (64 * words);
+        }
+        const std::size_t i = place / 64;
+        const std::uint64_t bit = std::uint64_t(1) << (place % 64);
+        const auto set = [i, bit](Bits& values, bool value) {
+            if (value)
+                values[i] |= bit;
+            else
+                values[i] &= ~bit;
+        };
+        for (std::size_t k = 0; k < x.size(); ++k)
+        {
+            set(myX[k], x[k] > 0);
+            set(myY[k], y[k] > 0);
+        }
+        myValid[i] |= bit;
     }
 
     template<typename ClauseSet>

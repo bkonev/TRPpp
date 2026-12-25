@@ -289,6 +289,23 @@ namespace PropositionalProver
                                 });
                 continue;
             }
+            if (f.shortener && !f.loopSearch)
+            {
+                // No active clause subsumes the shorter clause either: it
+                // would subsume this one
+                current = f.shortener->shorten(current,
+#ifdef COLLECT_STAT
+                        ourStatistics.getNumberOfResolvents()
+#else
+                        0
+#endif //COLLECT_STAT
+                        );
+                if (current->size() == 0)
+                {
+                    logContradiction(current, f.loopSearch);
+                    return std::make_pair(true, true);
+                }
+            }
 #ifdef DEBUG
             // A clause deleted by backward subsumption must have been
             // rejected by forward subsumption (see stl_tim.h).

@@ -475,6 +475,9 @@ Measure rounds, largest loop, clauses kept, time. Compare with I1 alone.
 
 ### I3. SAT-checked import of loop conclusions: novelty filter and compression
 
+(Later: a form of (b) for every clause that the saturation of the main clause set selects, loop conclusions
+included, is built in as `--shorten`; see `G_clause_shortening.md`.)
+
 Keep an incremental solver with V_A (as `FrameSearch::sync` does). Pass every
 conclusion of a temporal rule through it.
 

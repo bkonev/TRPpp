@@ -25,7 +25,7 @@ cadical=yes
 for bad in "--relevant-loops=candidates --loop-conclusion=pair" \
            "--loop-search=frames --loop-conclusion=dfk" \
            "--literal-loops=nonsense" "--literal-loops --loop-conclusion=pair" \
-           "--early-loops=nonsense" "--early-loops --literal-loops=off" "--loop-limit=-1" "--loop-limit=nonsense" \
+           "--early-loops=nonsense" "--early-loops --literal-loops=off" "--shorten=nonsense" "--loop-limit=-1" "--loop-limit=nonsense" \
            "--induction-aug=nonsense" "--induction-candidates=nonsense" "--counting=nonsense" "--relevant-loops=nonsense" "--ordering=nonsense" "extra-file"; do
     check "refusal status ($bad)" 1 "$(status $bad tests/loop_search5.in)"
     check "refusal prints no answer ($bad)" "" "$(first $bad tests/loop_search5.in)"
@@ -35,8 +35,9 @@ check "explicit off" Unsatisfiable \
 check "pair without the filter" Unsatisfiable \
     "$(first --loop-conclusion=pair tests/loop_search5.in)"
 
-# the filter and the skipped search have an effect
-R="--no-lasso --counting=off --literal-loops=off --profile --relevant-loops=candidates"
+# the filter and the skipped search have an effect (--shorten would leave
+# them less to do)
+R="--no-lasso --counting=off --literal-loops=off --shorten=off --profile --relevant-loops=candidates"
 check "candidates dropped" yes \
     "$(positive "$(count relevant-dropped $R tests/regression_waiting_name_2.in)")"
 check "search skipped" yes \
@@ -44,7 +45,7 @@ check "search skipped" yes \
 
 # a limited loop search is stopped and goes on later; so an easy loop for
 # another eventuality can come first
-R="--no-lasso --counting=off --literal-loops=off --profile"
+R="--no-lasso --counting=off --literal-loops=off --shorten=off --profile"
 check "no loop search is stopped without a limit" 0 "$(count stopped-loop-searches $R --loop-limit=0 tests/loop_limit.in)"
 check "loop searches are stopped at the limit" yes \
     "$(positive "$(count stopped-loop-searches $R --loop-limit=200 tests/loop_limit.in)")"
@@ -150,7 +151,7 @@ fi
 
 ALL="-s RR --relevant-loops=candidates --ordering=product --loop-limit=20000"
 if [[ $cadical == yes ]]; then
-    ALL="$ALL --induction-candidates=on --induction-aug=pending --literal-loops=on --early-loops=on"
+    ALL="$ALL --induction-candidates=on --induction-aug=pending --literal-loops=on --early-loops=on --shorten=on"
     check "pending-or-done concluded" yes \
         "$(positive "$(count "pending-or-done concluded" --no-lasso --counting=off --early-loops=off --induction-candidates=off --induction-aug=pending tests/loop_search5.in)")"
     check "literals concluded" yes \
@@ -176,6 +177,21 @@ if [[ $cadical == yes ]]; then
             "$(first $R --literal-loops=off tests/$f.in)" "$(first $R tests/$f.in)"
         check "nor does it matter when they are found ($f)" \
             "$(first $R --early-loops=off tests/$f.in)" "$(first $R tests/$f.in)"
+    done
+    check "clauses are made shorter" "2 1 3" \
+        "$(count "Shortened clauses:" $R tests/shorten.in) $("$BIN" $R tests/shorten.in | sed -n 's/^Shortened.*(\([0-9]*\) step clauses, \([0-9]*\) literals.*/\1 \2/p')"
+    check "and there are fewer resolvents" "4 8" \
+        "$(count total-resolvents $R tests/shorten.in) $(count total-resolvents $R --shorten=off tests/shorten.in)"
+    check "--shorten=off" "" "$(count "Shortened clauses:" $R --shorten=off tests/shorten.in)"
+    check "--shorten without a value is on" \
+        "$(plain --shorten=on tests/shorten.in)" "$(plain --shorten tests/shorten.in)"
+    check "a shortened clause says where it comes from" yes \
+        "$(positive "$("$BIN" --no-lasso --counting=off -r tests/anatoli.in | grep -c ': shortened([0-9]*)')")"
+    for f in shorten frank3 very_tough impossible_literal loop_limit loop_search5 anatoli; do
+        for with in "" --FSR --loop-conclusion=dfk --loop-conclusion=pair "--early-loops=off --relevant-loops=lhs"; do
+            check "shorter clauses do not change the answer ($f $with)" \
+                "$(first $R $with --shorten=off tests/$f.in)" "$(first $R $with tests/$f.in)"
+        done
     done
     R="$R --induction-candidates=off --induction-aug=off"
     check "a loop in the waiting states only" "1 0" \
@@ -205,7 +221,7 @@ if [[ $cadical == yes ]]; then
     done
     # in a thread: with the old search options, the prover itself does not
     # finish on counting_thread.in (O2formula10 of the ATVA 2011 set)
-    THREAD="--no-lasso -s DFS --induction-candidates=off --induction-aug=off --relevant-loops=off --ordering=input --loop-limit=0 --literal-loops=off --counting=thread"
+    THREAD="--no-lasso -s DFS --induction-candidates=off --induction-aug=off --relevant-loops=off --ordering=input --loop-limit=0 --literal-loops=off --shorten=off --counting=thread"
     check "--counting=thread answers" Unsatisfiable \
         "$(first $THREAD --time-limit 60 tests/counting_thread.in)"
     check "--counting without a value is the thread" yes \
@@ -292,6 +308,8 @@ else
     check "counting refused without CaDiCaL" 1 "$(status --counting tests/loop_search5.in)"
     check "literal loops refused without CaDiCaL" 1 "$(status --literal-loops tests/loop_search5.in)"
     check "early loops refused without CaDiCaL" 1 "$(status --early-loops tests/loop_search5.in)"
+    check "--shorten refused without CaDiCaL" 1 "$(status --shorten tests/loop_search5.in)"
+    check "--shorten=off without CaDiCaL" Unsatisfiable "$(first --shorten=off tests/shorten.in)"
     check "no literal loops without CaDiCaL" "Unsatisfiable 0" \
         "$(first --literal-loops=off tests/literal_loop.in) $(count literal-loops --profile tests/literal_loop.in)"
     check "candidates refused without CaDiCaL" 1 "$(status --induction-candidates tests/loop_search5.in)"
@@ -302,7 +320,7 @@ fi
 for test in tests/regression_waiting_name_2.in tests/loop_search2.in tests/very_tough.in; do
     check "the defaults are $ALL ($test)" "$(plain $ALL $test)" "$(plain $test)"
 done
-OLD="-s DFS --induction-candidates=off --induction-aug=off --relevant-loops=off --ordering=input --loop-limit=0 --literal-loops=off"
+OLD="-s DFS --induction-candidates=off --induction-aug=off --relevant-loops=off --ordering=input --loop-limit=0 --literal-loops=off --shorten=off"
 check "the defaults are not $OLD" no \
     "$([[ "$(plain $OLD tests/very_tough.in)" == "$(plain tests/very_tough.in)" ]] && echo yes || echo no)"
 for other in "--loop-conclusion=pair" "--loop-conclusion=dfk" "--loop-conclusion=both" \

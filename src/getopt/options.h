@@ -217,6 +217,11 @@ public:
     bool
     isEarlyLoops() const { return myEarlyLoops; }
 
+    // --shorten: derived clauses are made shorter with a SAT solver
+    // (Shortening); needs CaDiCaL
+    bool
+    isShorten() const { return myShorten; }
+
     // --loop-limit: breadth-first searches are stopped after this many
     // resolvents, and run again with more when no goal gives anything new
     // (LoopSchedule); 0 means no limit
@@ -344,6 +349,9 @@ private:
 
     bool
     myEarlyLoops;
+
+    bool
+    myShorten;
 
     unsigned long
     myLoopLimit;

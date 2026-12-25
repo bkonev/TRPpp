@@ -35,6 +35,7 @@
 #include "temporal_resolution/classicalrule.h"
 #include "loop_search/framesearch.h"
 #include "loop_search/literalloops.h"
+#include "loop_search/shortening.h"
 #include "temporal_resolution/inductionrule.h"
 #include "temporal_resolution/countingrule.h"
 //#include "temporal_resolution/DFKrule.h"
@@ -102,6 +103,10 @@ namespace TemporalProver
             {
                 myLiteralLoops->outputStatistics(os);
             }
+            if (myShortening && myShortening->getStatistics().shortened)
+            {
+                myShortening->outputStatistics(os);
+            }
             if (myInduction)
             {
                 myInduction->outputStatistics(os);
@@ -157,6 +162,13 @@ namespace TemporalProver
         outputProfile(std::ostream& os) const
         {
             Profiling::print(os, resolventsSoFar());
+#ifdef TRP_HAVE_CADICAL
+            if (myShortening)
+            {
+                os << "Profile: shortened-clauses "
+                    << myShortening->getStatistics().shortened << std::endl;
+            }
+#endif
         }
 
     private:
@@ -188,6 +200,8 @@ namespace TemporalProver
         std::unique_ptr<FrameSearch<ClauseSet>> myFrameSearch;
         // --literal-loops: the solver, kept for the whole search
         std::unique_ptr<LiteralLoops<ClauseSet>> myLiteralLoops;
+        // --shorten: the solver, kept for the whole search
+        std::unique_ptr<Shortening<ClauseSet>> myShortening;
 
         // --induction: the rule, kept for its statistics
         std::unique_ptr<InductionRule<ClauseSet>> myInduction;
@@ -219,6 +233,21 @@ namespace TemporalProver
         LoopSchedule mySchedule;
         std::map<std::size_t, std::unique_ptr<LoopList>> myStoppedSearches;
         unsigned long myStoppedVersion = 0;
+
+        // Saturates the main clause set by step resolution (see
+        // ClauseSet::saturate for the result)
+        std::pair<bool, bool>
+        saturate(const TRPPPOptions& options)
+        {
+#ifdef TRP_HAVE_CADICAL
+            if (myShortening)
+            {
+                myShortening->sync(myClauseSet);
+                return myClauseSet.saturate(options, myShortening.get());
+            }
+#endif
+            return myClauseSet.saturate(options);
+        }
 
 #ifdef TRP_HAVE_CADICAL
         // the counting rule has succeeded: the empty clause
@@ -482,10 +511,14 @@ namespace TemporalProver
                         options.getCountingMaxRounds(), options.getCountingCertificate()))
             {
                 concludeFromCounting(*myCountingEarly);
-                std::pair<bool, bool> early = myClauseSet.saturate(options);
+                std::pair<bool, bool> early = saturate(options);
                 if (early.first)
                     return true;
             }
+        }
+        if (options.isShorten())
+        {
+            myShortening.reset(new Shortening<ClauseSet>());
         }
         if (options.isLiteralLoops())
         {
@@ -502,7 +535,7 @@ namespace TemporalProver
         }
 #endif
         Profiling::startPhase(Profiling::initialSaturation);
-        std::pair<bool, bool> result = myClauseSet.saturate(options); // saturate 
+        std::pair<bool, bool> result = saturate(options); // saturate
                                                                // with step
                                                                // rules
         Profiling::endPhase();
@@ -543,7 +576,7 @@ namespace TemporalProver
                                 });
         // again, saturate with step rules
         Profiling::startPhase(Profiling::initialSaturation);
-        result = myClauseSet.saturate(options); 
+        result = saturate(options);
         Profiling::endPhase();
         if (result.first)
                 return true; // should not work, but who knows..
@@ -607,7 +640,7 @@ namespace TemporalProver
                 {
                     for (const typename ClauseSet::UClause& c : invariants)
                         myClauseSet.push_back(c);
-                    result = myClauseSet.saturate(options);
+                    result = saturate(options);
                 }
                 Profiling::endPhase();
                 if (result.first)
@@ -631,7 +664,7 @@ namespace TemporalProver
                         options.getCountingMaxRounds(), options.getCountingCertificate()))
             {
                 concludeFromCounting(*myCounting);
-                result = myClauseSet.saturate(options);
+                result = saturate(options);
                 if (result.first)
                     return true;
             }
@@ -915,7 +948,7 @@ TRACE(tempresModule, {
                     ClauseSet::setMode(ClauseSet::normal);
                     // checking whether it gives a proof or is really new..
                     Profiling::startPhase(Profiling::loopSaturation);
-                    result = myClauseSet.saturate(options); // saturate with step rules
+                    result = saturate(options); // saturate with step rules
                     Profiling::endPhase();
 TRACE(tempresModule, {
 								std::cerr << "after saturation by step rules" << std::endl;

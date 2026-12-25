@@ -98,11 +98,13 @@ namespace Adaptors
         // more verbal): the first is true, if a contradiction was
         // derived, the second one is true, if some new information
         // was obtained.
+        // shortener: for --shorten, or 0; not used in the loopSearch mode
         std::pair<bool, bool>
-        saturate(const TRPPPOptions& options)
+        saturate(const TRPPPOptions& options, PropositionalProver::Shortener* shortener = 0)
         {
             ClauseSet::Flags f;
             f.useFSR = options.isUseFSR();
+            f.shortener = shortener;
             if(getMode() == loopSearch)
             {
                 TRACE(resolutionModule, {

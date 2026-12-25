@@ -202,11 +202,11 @@ if(TRP_EXTRA_INCLUDE_DIR)
 endif()
 
 # CaDiCaL 3 (recommended): needed for the lasso search, the induction and
-# counting rules, literal loops and --loop-search=frames. Set
+# counting rules, literal loops, --shorten and --loop-search=frames. Set
 # CMAKE_PREFIX_PATH to the folder it is installed in (or CADICAL_INCLUDE_DIR
 # and CADICAL_LIBRARY to its two files), or TRP_WITH_CADICAL=OFF to build
 # without it and without a warning.
-option(TRP_WITH_CADICAL "Use CaDiCaL (lasso search, induction, counting, literal loops, frames) if it is found" ON)
+option(TRP_WITH_CADICAL "Use CaDiCaL (lasso search, induction, counting, literal loops, shortening, frames) if it is found" ON)
 if(TRP_WITH_CADICAL)
   find_path(CADICAL_INCLUDE_DIR cadical.hpp)
   find_library(CADICAL_LIBRARY cadical)

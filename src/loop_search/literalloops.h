@@ -18,7 +18,6 @@
 #ifdef TRP_HAVE_CADICAL
 
 #include <algorithm>
-#include <array>
 #include <cstdint>
 #include <iomanip>
 #include <iostream>
@@ -66,7 +65,7 @@ namespace TemporalProver
         typedef typename Relation::Literal Literal;
         typedef typename Relation::LiteralList LiteralList;
 
-        LiteralLoops() { myValid.fill(0); }
+        LiteralLoops() = default;
 
         // gives the solver every clause of the clause set it has not seen
         using Relation::sync;
@@ -122,31 +121,16 @@ namespace TemporalProver
         using Relation::solve;
         using Relation::stateAt;
 
-        // The last steps x, y that the solver has given, for all goals: most
-        // literals are refuted by a step that is known already. Step number
-        // k is bit k of the values of the propositions at x and at y.
-        static constexpr size_t poolWords = 8;
-        typedef std::array<std::uint64_t, poolWords> PoolBits;
-        std::vector<PoolBits> myPoolX;
-        std::vector<PoolBits> myPoolY;
-        PoolBits myValid;               // the steps that satisfy all clauses
-        size_t myPoolNext = 0;
-        size_t myPoolUniversals = 0;    // clauses the steps are checked with
-        size_t myPoolSteps = 0;
+        // The last steps that the solver has given, for all goals: most
+        // literals are refuted by a step that is known already
+        typedef typename Relation::template Pool<8> Pool;
+        Pool myPool;
 
-        static std::uint64_t
-        poolValues(const std::vector<PoolBits>& at, PLit p, size_t word)
+        void
+        updatePool()
         {
-            const std::uint64_t values = at[std::abs(p) - 1][word];
-            return p > 0 ? values : ~values;
+            myPool.update(myPropositions.size(), myUniversalClauses, mySteps);
         }
-
-        // drops the steps that a new clause excludes
-        void
-        updatePool();
-
-        void
-        addToPool(const State& x, const State& y);
 
         // The set P during the search
         std::vector<PLit> mySet;
@@ -235,102 +219,24 @@ namespace TemporalProver
 
     template<typename ClauseSet>
     void
-    LiteralLoops<ClauseSet>::updatePool()
-    {
-        if (myPoolX.size() < myPropositions.size())
-        {
-            // the old steps have no values for the new propositions
-            myPoolX.resize(myPropositions.size());
-            myPoolY.resize(myPropositions.size());
-            myValid.fill(0);
-        }
-        for (; myPoolUniversals < myUniversalClauses.size(); ++myPoolUniversals)
-        {
-            const std::vector<PLit>& clause = myUniversalClauses[myPoolUniversals];
-            for (size_t i = 0; i < poolWords; ++i)
-            {
-                std::uint64_t atX = 0, atY = 0;
-                for (PLit p : clause)
-                {
-                    atX |= poolValues(myPoolX, p, i);
-                    atY |= poolValues(myPoolY, p, i);
-                }
-                myValid[i] &= atX & atY;
-            }
-        }
-        for (; myPoolSteps < mySteps.size(); ++myPoolSteps)
-        {
-            const Step& clause = mySteps[myPoolSteps];
-            for (size_t i = 0; i < poolWords; ++i)
-            {
-                std::uint64_t satisfied = 0;
-                for (PLit p : clause.now)
-                    satisfied |= poolValues(myPoolX, p, i);
-                for (PLit p : clause.next)
-                    satisfied |= poolValues(myPoolY, p, i);
-                myValid[i] &= satisfied;
-            }
-        }
-    }
-
-    template<typename ClauseSet>
-    void
-    LiteralLoops<ClauseSet>::addToPool(const State& x, const State& y)
-    {
-        // a free place, or the places in turn
-        size_t place = 64 * poolWords;
-        for (size_t i = 0; i < poolWords && place == 64 * poolWords; ++i)
-        {
-            for (size_t bit = 0; bit < 64 && ~myValid[i]; ++bit)
-            {
-                if (!(myValid[i] >> bit & 1))
-                {
-                    place = 64 * i + bit;
-                    break;
-                }
-            }
-        }
-        if (place == 64 * poolWords)
-        {
-            place = myPoolNext;
-            myPoolNext = (myPoolNext + 1) % (64 * poolWords);
-        }
-        const size_t i = place / 64;
-        const std::uint64_t bit = std::uint64_t(1) << (place % 64);
-        const auto set = [i, bit](PoolBits& values, bool value) {
-            if (value)
-                values[i] |= bit;
-            else
-                values[i] &= ~bit;
-        };
-        for (size_t k = 0; k < x.size(); ++k)
-        {
-            set(myPoolX[k], x[k] > 0);
-            set(myPoolY[k], y[k] > 0);
-        }
-        myValid[i] |= bit;
-    }
-
-    template<typename ClauseSet>
-    void
     LiteralLoops<ClauseSet>::refuteByPool(PLit goal, PLit waiting)
     {
         while (!mySet.empty())
         {
             // the steps from a waiting state to a state with the goal or
             // without a literal of the set
-            PoolBits leaving;
-            for (size_t i = 0; i < poolWords; ++i)
+            typename Pool::Bits leaving;
+            for (size_t i = 0; i < Pool::words; ++i)
             {
-                const std::uint64_t steps = myValid[i]
-                    & poolValues(myPoolX, waiting, i) & ~poolValues(myPoolX, goal, i);
-                const std::uint64_t toGoal = poolValues(myPoolY, goal, i);
+                const std::uint64_t steps = myPool.valid(i)
+                    & myPool.atX(waiting, i) & ~myPool.atX(goal, i);
+                const std::uint64_t toGoal = myPool.atY(goal, i);
                 std::uint64_t inSet = 0;
                 for (PLit p : mySet)
                 {
                     if (!(steps & ~toGoal & ~inSet))
                         break;
-                    inSet |= poolValues(myPoolY, p, i);
+                    inSet |= myPool.atY(p, i);
                 }
                 leaving[i] = steps & (toGoal | ~inSet);
             }
@@ -338,8 +244,8 @@ namespace TemporalProver
             for (PLit p : mySet)
             {
                 bool refuted = false;
-                for (size_t i = 0; i < poolWords && !refuted; ++i)
-                    refuted = (poolValues(myPoolX, p, i) & leaving[i]) != 0;
+                for (size_t i = 0; i < Pool::words && !refuted; ++i)
+                    refuted = (myPool.atX(p, i) & leaving[i]) != 0;
                 if (refuted)
                     myInSet[index(p)] = 0;
                 else
@@ -412,7 +318,7 @@ namespace TemporalProver
                     break;
                 }
                 const size_t before = mySet.size();
-                addToPool(stateAt(myX), stateAt(myY));
+                myPool.add(stateAt(myX), stateAt(myY));
                 refuteByPool(goal, waiting);
                 if (mySet.size() == before)
                     throw std::logic_error("literal loops: a step refutes nothing");
@@ -481,8 +387,8 @@ namespace TemporalProver
             for (PLit p : {k, -k})
             {
                 bool seen = myImpossible.count(p) != 0;
-                for (size_t i = 0; i < poolWords && !seen; ++i)
-                    seen = (myValid[i] & poolValues(myPoolX, p, i)) != 0;
+                for (size_t i = 0; i < Pool::words && !seen; ++i)
+                    seen = (myPool.valid(i) & myPool.atX(p, i)) != 0;
                 if (!seen)
                     open.push_back(p);
             }
@@ -497,7 +403,7 @@ namespace TemporalProver
             if (solveWithOneOf(open, std::vector<int>()) == 20)
                 break;
             const State x = stateAt(myX);
-            addToPool(x, stateAt(myY));
+            myPool.add(x, stateAt(myY));
             open.erase(std::remove_if(open.begin(), open.end(),
                         [&x](PLit p) { return holds(p, x); }), open.end());
             if (!open.empty() && effort() >= limit)

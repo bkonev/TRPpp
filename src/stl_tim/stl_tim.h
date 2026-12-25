@@ -45,6 +45,21 @@
 
 namespace PropositionalProver
 {
+    // Puts shorter clauses in the place of derived ones (--shorten): see
+    // loop_search/shortening.h
+    class Shortener
+    {
+    public:
+        virtual ~Shortener() = default;
+
+        // The clause, which is about to become active, or a clause with some
+        // of its literals that holds in every model of the clause set and
+        // subsumes it. It can be the empty clause. resolvents: how many there
+        // have been so far
+        virtual PClause
+        shorten(const PClause& clause, unsigned long resolvents) = 0;
+    };
+
     class ClauseSet : public compound_container<Active, Passive>
     {
     public:
@@ -124,6 +139,7 @@ namespace PropositionalProver
             { }
             bool useFSR;
             bool loopSearch;
+            Shortener* shortener = 0;   // or none; not in loop search
         };
         static PClause 
         make_clause(const LiteralList& ll, const Provenance& provenance)
