@@ -112,27 +112,45 @@ namespace Proofs
         // literals needed); all others do not matter here
         std::unordered_map<long, int> clause;   // a premise p, a lemma -1-k
         int premises = 0;
-        const auto number = [this]() {
-            long n = 0;
-            if (std::fscanf(myTrace, "%ld", &n) != 1)
-                throw std::runtime_error("cannot read the SAT solver's trace");
-            return n;
+        // (read in blocks: there is one trace for every note that a proof
+        // needs, each with all premises, and fscanf took most of the time)
+        std::vector<char> block(1 << 16);
+        size_t at = 0, end = 0;
+        const auto get = [&]() -> int {
+            if (at == end)
+            {
+                end = std::fread(block.data(), 1, block.size(), myTrace);
+                at = 0;
+                if (end == 0) return EOF;
+            }
+            return static_cast<unsigned char>(block[at++]);
         };
-        int c;
-        while ((c = std::getc(myTrace)) != EOF)
+        int c = 0;      // the last character read
+        const auto number = [&]() {
+            do c = get(); while (c == ' ');
+            const bool negative = c == '-';
+            if (negative) c = get();
+            if (c < '0' || c > '9')
+                throw std::runtime_error("cannot read the SAT solver's trace");
+            long n = 0;
+            for (; c >= '0' && c <= '9'; c = get()) n = 10 * n + (c - '0');
+            return negative ? -n : n;
+        };
+        while ((c = get()) != EOF)
         {
             if (c == '\n') continue;
-            if (c == 'i')
+            const int kind = c;
+            if (kind == 'i')
             {
                 clause[number()] = premises++;
             }
-            else if (c == 'l' || c == 'u')
+            else if (kind == 'l' || kind == 'u')
             {
-                const long id = c == 'l' ? number() : 0;
+                const long id = kind == 'l' ? number() : 0;
                 Lemma lemma;
-                lemma.answer = c == 'u';
+                lemma.answer = kind == 'u';
                 while (const long l = number())
-                    lemma.literals.push_back(c == 'l' ? fromSolver(l) : -fromSolver(l));
+                    lemma.literals.push_back(kind == 'l' ? fromSolver(l) : -fromSolver(l));
                 while (const long from = number())
                 {
                     const auto known = clause.find(from);
@@ -142,12 +160,16 @@ namespace Proofs
                 }
                 const int k = static_cast<int>(myLemmas.size());
                 myLemmas.push_back(lemma);
-                if (c == 'l')
+                if (kind == 'l')
                     clause[id] = -1 - k;
                 else
                     myAnswers.push_back(k);
             }
-            while (c != EOF && c != '\n') c = std::getc(myTrace);
+            while (c != EOF && c != '\n') c = get();
+        }
+        if (std::ferror(myTrace))
+        {
+            throw std::runtime_error("cannot read the SAT solver's trace");
         }
         if (static_cast<size_t>(premises) != myPremises)
         {
