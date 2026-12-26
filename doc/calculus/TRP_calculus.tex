@@ -1,0 +1,1037 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amsthm}
+\usepackage{newpxtext,newpxmath}
+\usepackage[a4paper,left=29mm,right=29mm,top=27mm,bottom=28mm]{geometry}
+\usepackage{microtype,booktabs,enumitem,array,needspace}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc,decorations.pathmorphing}
+\usepackage[framemethod=default]{mdframed}
+\usepackage[hypertexnames=false,colorlinks=true,linkcolor=blue!45!black,citecolor=blue!45!black,urlcolor=blue!45!black]{hyperref}
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\emergencystretch}{3em}
+\linespread{1.04}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{proposition}[theorem]{Proposition}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+
+\newcommand{\always}{\square}
+\newcommand{\sometime}{\lozenge}
+\newcommand{\nxt}{\raisebox{-0.05ex}{$\bigcirc$}}
+\newcommand{\trp}{TRP\textsuperscript{++}}
+\newcommand{\opt}[1]{\texttt{-{}-#1}}
+\newcommand{\file}[1]{\texttt{#1}}
+\newcommand{\w}{w}
+
+\definecolor{bar}{RGB}{120,140,170}
+\newmdenv[topline=false,bottomline=false,rightline=false,linewidth=1.6pt,linecolor=bar,
+  innerleftmargin=9pt,innerrightmargin=0pt,innertopmargin=1pt,innerbottommargin=1pt,
+  skipabove=9pt,skipbelow=9pt,nobreak=true]{originbox}
+\newenvironment{origin}{\begin{originbox}\small\noindent\textbf{Where it comes from.}\ }{\end{originbox}}
+
+\title{\vspace{-22mm}\textbf{The calculus and the optimisations of \trp{} 3.2}}
+\author{}
+\date{\vspace{-9mm}26 December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+\trp{} decides whether a formula of propositional linear-time temporal logic can be satisfied. It works by clausal
+temporal resolution: the formula is translated into clauses, and consequences are drawn until a contradiction appears or
+nothing new can be found. This document describes version 3.2 for a reader who knows propositional logic and resolution,
+but not the program. It explains the rules and why they are correct, the strategies that make them fast, the two
+searches that run beside resolution, and the proofs that the program writes. For each idea it says where it comes from:
+most of them are known, some are adapted, and a few may be new.
+\end{abstract}
+
+{\small\linespread{0.98}\selectfont\setlength{\parskip}{0pt}\makeatletter\renewcommand*\l@section[2]{\addpenalty{-300}\vspace{3pt}{\bfseries\@dottedtocline{1}{0em}{1.7em}{#1}{#2}}}\makeatother
+\tableofcontents}
+
+\section{Introduction}
+
+A formula of linear-time temporal logic (LTL) speaks about an infinite sequence of moments. \trp{} answers one question
+about it: is there a sequence that makes the formula true? The method, clausal temporal resolution, was proposed by
+Michael Fisher \cite{Fis91}, worked out by Fisher, Clare Dixon and Martin Peim \cite{FDP01}, and simplified by Anatoly
+Degtyarev, Fisher and Boris Konev \cite{DFK02}. \trp{} itself is due to Ullrich Hustadt and Konev \cite{HK03,HK04}.
+
+At its heart the calculus has two parts. Ordinary resolution reasons within one moment and from one moment to the next.
+A single temporal rule, the \emph{loop rule}, deals with promises: if something must happen sooner or later, the system
+cannot be in a set of states that it never leaves and in which the thing never happens. Such a set is called a
+\emph{loop}. The rules are easy to state. The hard part has always been to find the loops.
+
+Since version 2.2 the rules have hardly changed, but the way in which they are applied has. The main changes are these.
+\begin{itemize}
+\item Many loops are now found with a few calls of a SAT solver (CaDiCaL \cite{BFFFFP24}), and the expensive general
+search for loops is kept for the others (Section~\ref{sec:loops}).
+\item The clause set is kept small, mostly by replacing derived clauses with shorter ones (Section~\ref{sec:clauses}).
+\item Two other searches run next to resolution, in threads of their own: one looks for a model, the other alternately
+counts and walks from promise to promise. The first to finish answers (Section~\ref{sec:beside}).
+\end{itemize}
+Every answer can come with a proof or a model that a small independent program checks (Section~\ref{sec:proofs}).
+Figure~\ref{fig:parts} shows how the parts fit together.
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}[font=\small,>=Stealth,
+  box/.style={draw,rounded corners=2pt,align=center,minimum height=9mm,inner sep=5pt,fill=white},
+  thr/.style={box,minimum width=46mm,minimum height=13mm}]
+\node[box] (f) {LTL formula};
+\node[box,right=8mm of f] (c) {clauses};
+\node[thr,right=13mm of c] (r) {\textbf{resolution}\\saturation and loop search};
+\node[thr,above=4mm of r] (l) {\textbf{lasso search}\\bounded search for a model};
+\node[thr,below=4mm of r] (w) {\textbf{counting and loop walk}\\taking turns};
+\node[box,right=13mm of r] (a) {answer};
+\node[box,below=11mm of a] (p) {proof or\\model};
+\node[box,below=8mm of p] (k) {checker};
+\draw[->] (f)--(c);
+\draw[->] (c)--(r); \draw[->] (c.east) -- ++(5mm,0) |- (l.west); \draw[->] (c.east) -- ++(5mm,0) |- (w.west);
+\draw[->] (r)--(a); \draw[->] (l.east) -| (a.north); \draw[->] (w.east) -- ++(5mm,0) |- ([yshift=-2mm]a.west);
+\draw[->] (a)--(p); \draw[->] (p)--(k);
+\end{tikzpicture}
+\caption{The parts of \trp{} 3.2. The three boxes in the middle are threads; the first answer wins.}
+\label{fig:parts}
+\end{figure}
+
+\paragraph{Credit.} Paragraphs marked with a bar, like the one at the end of Section~\ref{sec:translation}, say where an
+idea comes from, and Section~\ref{sec:credit} collects them in a table. They rest on a search made in December
+2026 and on the papers cited, though a few of these we could not get hold of and know only from what others write
+about them. This was not a systematic review of the literature. Where it says that we know of no earlier
+use, no more than that is meant, and corrections are welcome.
+
+\paragraph{Other provers.} There are quite different ways to decide the same question. LS4 \cite{SW12} combines a
+relative of our calculus, labelled superposition, with a SAT solver that builds partial models. Aalta \cite{LZPV15} and
+BLACK \cite{GGMV24} look for a model step by step, also with a SAT solver. Gaintzarain and others \cite{GHLNO13} have a resolution calculus
+for clauses that needs no loops at all. This document does not compare them, apart from a few figures for LS4 in
+Section~\ref{sec:experiments}.
+
+\section{Formulas and clauses}
+
+\subsection{The logic}
+
+A \emph{model} is an infinite sequence of states $s_0,s_1,s_2,\dots$, and a state says which propositions are true. Besides
+the Boolean connectives there are the operators $\nxt$ (at the next moment), $\always$ (always, from now on),
+$\sometime$ (now or at some later moment), \emph{until} and \emph{unless}. A formula is satisfiable if it is true in the
+first state of some model.
+
+\subsection{Clauses}
+
+The prover works on four kinds of clauses, known as separated normal form \cite{Fis91}. In the table, $C$, $N$, $M$ and
+$D$ are disjunctions of literals, and $l$ is a literal.
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Kind & Written & Meaning\\
+\midrule
+initial & $C$ & $C$ holds in $s_0$\\
+universal & $\always C$ & $C$ holds in every state\\
+step & $\always(N\lor\nxt M)$ & in every state $N$ holds, or $M$ holds in the next one\\
+eventuality & $\always(D\lor\sometime l)$ & in every state $D$ holds, or $l$ holds then or later\\
+\bottomrule
+\end{tabular}
+\end{center}
+We call the literal $l$ of an eventuality a \emph{goal}. The sign $\always$ in front of a clause is left out where the kind
+is clear.
+
+\paragraph{An example.} We follow one small problem through the calculus. A lamp must be on again and again. Once it is
+broken it stays broken, and a broken lamp is not on. It will break at some time:
+\[
+\always\sometime\mathit{on}\;\land\;\always(\mathit{broken}\to\nxt\mathit{broken})\;\land\;
+\always(\mathit{broken}\to\lnot\mathit{on})\;\land\;\sometime\mathit{broken}.
+\]
+This cannot be. With $o$ for \emph{on}, $b$ for \emph{broken}, and a new proposition $s$ that is true at the start, the
+clauses are
+\begin{align*}
+&(1)\quad s && \text{initial} &
+&(2)\quad \lnot b\lor\lnot o && \text{universal}\\
+&(3)\quad \lnot b\lor\nxt b && \text{step} &
+&(4)\quad \sometime o && \text{eventuality}\\
+&(5)\quad \lnot s\lor\sometime b && \text{eventuality}
+\end{align*}
+
+\subsection{From formulas to clauses}
+\label{sec:translation}
+
+A subformula is replaced by a new proposition, and a clause says that the proposition implies it. The temporal
+operators are unfolded by their fixpoint equations: for example, $p\to(f\ \mathit{until}\ g)$ becomes
+$p\to f\lor g$, $\;p\to g\lor\nxt p\;$ and $\;p\to\sometime g$. The result has a model if and only if the formula has one.
+
+The translator in \trp{} is a new version, in C++, of the OCaml translator that came with earlier versions. By default
+it makes fewer clauses. The two most useful changes are that a subformula which occurs several times is translated once
+(without this some formulas grow exponentially), and that a new proposition is eliminated again by resolution where this
+does not make the clause set larger. The option \opt{ltl-legacy} gives the clauses of the old translator.
+
+\begin{origin}
+The normal form is Fisher's \cite{Fis91,FDP01}. Naming subformulas goes back to Tseitin \cite{Tse83}; using only one
+direction of the definition, according to the sign of the subformula, is due to Plaisted and Greenbaum \cite{PG86}.
+Eliminating propositions when this does not add clauses is the bounded variable elimination of Eén and Biere
+\cite{EB05}. Suda had already applied it to LTL clauses, and showed that it helps \trp{} 2.2 \cite{Sud13}. We use it for
+the propositions made by the translator only.
+\end{origin}
+
+\needspace{9\baselineskip}
+\section{The calculus}
+\label{sec:calculus}
+
+\subsection{Waiting}
+\label{sec:waiting}
+
+For each goal $l$ the prover adds one new proposition $\w_l$, read ``waiting for $l$''. In a model it is true exactly when
+$l$ is false now and true at some later moment. This gives two clauses, one for the eventuality
+$\always(D\lor\sometime l)$ and one that is always true:
+\[
+D\lor l\lor\w_l
+\qquad\text{and}\qquad
+\lnot\w_l\lor\nxt(l\lor\w_l).
+\]
+They say: if $l$ is promised and does not hold, we are waiting; and once we are waiting, we go on waiting until $l$ comes. The
+two clauses do not say that $l$ will come. That is the business of the loop rule.
+
+A state is a \emph{waiting state} for $l$ if $\w_l$ is true and $l$ is false in it.
+
+\begin{origin}
+These propositions, with the name ``waiting for $l$'' and the step of adding their clauses at the start
+(\emph{augmentation}), are in \cite[Section 4.3]{FDP01}. The new propositions must really be new, and the prover makes
+sure that they do not clash with propositions of the input.
+\end{origin}
+
+\subsection{Resolution within a moment and between two}
+
+The resolution rules are those of propositional logic, with some bookkeeping about time. A universal clause can be used
+in the present state or in the next one. In all rules $p$ is a proposition, and clauses are sets of literals.
+\begin{center}
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{@{}llll@{}}
+\toprule
+From & and & derive & \\
+\midrule
+initial $C\lor p$ & initial or universal $D\lor\lnot p$ & $C\lor D$ & initial\\
+universal $C\lor p$ & universal $D\lor\lnot p$ & $C\lor D$ & universal\\
+step $N\lor\nxt(M\lor p)$ & universal $D\lor\lnot p$ & $N\lor\nxt(M\lor D)$ & step\\
+step $N\lor\nxt(M\lor p)$ & step $N'\lor\nxt(M'\lor\lnot p)$ & $N\lor N'\lor\nxt(M\lor M')$ & step\\
+\bottomrule
+\end{tabular}
+\end{center}
+(The same holds with $p$ and $\lnot p$ exchanged.) If the $\nxt$-part of a step clause becomes empty, nothing is left that
+could be true in the next state. So its present part $N$ must hold, in every state: the clause has become the universal
+clause $N$.
+
+Two restrictions keep the number of consequences down.
+\begin{itemize}
+\item \emph{Order.} The propositions are put in a fixed order, and a clause may be resolved only upon its greatest literal.
+Literals of the next moment count as greater than those of the present. So a step clause is first freed from its
+$\nxt$-part, and only then, as a universal clause, used in the present.
+\item \emph{Redundancy.} Tautologies are thrown away, and so is every clause that contains another one of the same kind.
+A universal clause also makes an initial clause superfluous that contains it, and a step clause that contains it in
+one of its two parts.
+\end{itemize}
+A clause set is \emph{saturated} when every clause that the rules still allow to derive is superfluous in this sense.
+
+\begin{origin}
+Step resolution is Fisher's \cite{Fis91}. The fine-grained form with one resolution step at a time and the order are those
+of \trp{} from the beginning \cite{HK03,HK04,KDDFH05}; the general theory of ordered resolution and redundancy is Bachmair
+and Ganzinger's \cite{BG01}. The program selects one clause after the other and resolves it with the clauses selected
+before. Clauses that are still waiting for selection are not used to simplify others. In the theorem proving
+literature this scheme is called the DISCOUNT loop, after \cite{DKS97}.
+\end{origin}
+
+\subsection{The loop rule}
+\label{sec:looprule}
+
+Write $T(x,y)$ for all universal and step clauses, read over a state $x$ and the next state $y$: the universal clauses hold in
+$x$ and in $y$, and each step clause $N\lor\nxt M$ holds with $N$ in $x$ or $M$ in $y$.
+
+\begin{definition}
+\label{def:loop}
+Let $l$ be a goal and $\w$ its waiting proposition. A finite set $S$ of clauses without $\nxt$ is a \emph{loop} for $l$ if for
+every $C$ in $S$
+\begin{equation}
+\label{eq:loop}
+\lnot C(x),\ \w(x),\ \lnot l(x),\ T(x,y)\ \models\ \lnot l(y)\ \text{ and }\ \lnot C'(y)\ \text{for some $C'$ in $S$.}
+\end{equation}
+\end{definition}
+
+In words: take the waiting states in which some clause of $S$ is false. Whatever happens next, $l$ is still false, and
+some clause of $S$ is false again (Figure~\ref{fig:loop}). Since we are then still waiting, we are back where we began.
+
+\begin{center}
+\fbox{\parbox{0.86\linewidth}{\textbf{Loop rule.} If $S$ is a loop for $l$, derive the universal clause
+$\ \lnot\w\lor l\lor C\ $ for any $C$ in $S$.}}
+\end{center}
+
+\begin{theorem}[Soundness]
+Every clause derived by the rules of this section holds in every model of the problem.
+\end{theorem}
+\begin{proof}
+For resolution this is clear. (A step clause with an empty $\nxt$-part becomes a universal clause because every state of
+a model has a next one.) For the loop rule, suppose that a state $s_i$ of a model has $\w$ true, $l$ false and $C$ false.
+By (\ref{eq:loop}) $l$ is false in $s_{i+1}$ and some clause of $S$ is false there. By the clause
+$\lnot\w\lor\nxt(l\lor\w)$ also $\w$ is true in $s_{i+1}$. So $s_{i+1}$ is in the same situation, and by induction $l$ is
+false in all states from $s_i$ on. But $\w$ is true in $s_i$, which means that $l$ comes later.
+\end{proof}
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}[>=Stealth,font=\small,st/.style={circle,draw,inner sep=0pt,minimum size=5mm,fill=white}]
+\begin{scope}[on background layer]
+\draw[fill=blue!7,draw=bar,thick] (0,0) ellipse (29mm and 13mm);
+\end{scope}
+\node[st] (a) at (-1.7,0.1) {}; \node[st] (b) at (0,0.65) {}; \node[st] (c) at (1.6,-0.1) {}; \node[st] (d) at (-0.1,-0.75) {};
+\draw[->] (a) to[bend left=12] (b); \draw[->] (b) to[bend left=12] (c); \draw[->] (c) to[bend left=12] (d); \draw[->] (d) to[bend left=12] (a);
+\draw[->] (c) to[bend left=16] (b);
+\node[st] (i) at (-4.9,0.1) {}; \draw[->] (i)--(a); \node[below=1mm of i] {waiting for $l$};
+\node[st,fill=green!15] (g) at (5.2,0.1) {$l$};
+\draw[->,densely dashed,gray] (c) -- node[above,gray,pos=.62]{no step} (g);
+\node at (0,-1.75) {waiting states in which some clause of $S$ is false};
+\end{tikzpicture}
+\caption{A loop for $l$. No step leads out of it, and $l$ is false everywhere in it. So no state of a model can be in it, and
+the loop rule excludes them all.}
+\label{fig:loop}
+\end{figure}
+
+\paragraph{The example.} The added clauses for the two goals are
+\begin{align*}
+&(6)\quad o\lor\w_o & &(7)\quad \lnot\w_o\lor\nxt(o\lor\w_o)\\
+&(8)\quad \lnot s\lor b\lor\w_b & &(9)\quad \lnot\w_b\lor\nxt(b\lor\w_b)
+\end{align*}
+The set $\{\lnot b\}$ is a loop for $o$: a state in which $\lnot b$ is false has $b$, so by (3) the next one has $b$ too, and
+by (2) not $o$. The rule gives (10) $\lnot\w_o\lor o\lor\lnot b$, and resolution with (6) and then with (2) gives
+(11)~$\lnot b$. The lamp is never broken. Now the set that consists of the empty clause is a loop for $b$: every
+state falsifies the empty clause, and $b$ is false in every next state. The rule gives (12) $\lnot\w_b\lor b$. With (8) this
+is $\lnot s\lor b$, with (11) it is $\lnot s$, and with (1) we have the empty clause. The formula is unsatisfiable.
+
+\begin{origin}
+In Fisher's rule \cite{Fis91,FDP01} the conclusion is a formula with \emph{unless}, which is then written as several
+clauses. In the simplified calculus \cite{DFK02} a loop for an unconditional eventuality $\sometime g$ gives the one
+universal clause that excludes the loop, and conditional eventualities are reduced to unconditional ones with a
+proposition like $\w_l$. The rule above is this one, applied to the eventuality $\sometime\lnot\w_l$: a loop for $l$
+among the waiting states is a set in which $\w_l$ stays true for ever. What the older forms conclude follows from its
+conclusions. They are still available (\opt{loop-conclusion}).
+\end{origin}
+
+\subsection{Finding loops by saturation}
+\label{sec:bfs}
+
+How does one find a loop? The classical method, breadth-first search, uses step resolution itself. Start with the list
+$L_0$ that contains only the empty clause. Given $L_k$,
+\begin{enumerate}
+\item add the temporary clauses $\nxt(C\lor l)$ for all $C$ in $L_k$ to the step clauses, and use the universal
+clauses in the next state only;
+\item saturate;
+\item let $L_{k+1}$ be the clauses whose $\nxt$-part has become empty, the \emph{candidates}.
+\end{enumerate}
+The search ends when $L_{k+1}$ says the same as $L_k$, or when it is empty; then there is no loop.
+
+\begin{proposition}
+\label{prop:bfs}
+A state falsifies some clause of $L_{k+1}$ if and only if in all its successors $l$ is false and some clause of
+$L_k$ is false. If the search ends with a non-empty list, this list is a loop, and the greatest one.
+\end{proposition}
+\begin{proof}
+Fix a state $x$ and keep of the step clauses only the $\nxt$-parts of those whose present part is false in $x$. The
+temporary clauses are contradictory together with these if and only if no successor $y$ of $x$ makes all of them true, that is, if
+every successor has $l$ false and some $C$ of $L_k$ false. Because present literals are never resolved upon here,
+the saturation contains a saturation of the clauses for this $x$, and since ordered resolution is complete, a
+contradiction for $x$ appears as a candidate that is false in $x$. The lists describe a decreasing sequence of sets of
+states, starting with all states. When it becomes stable, the set satisfies (\ref{eq:loop}), and every loop is
+contained in all sets of the sequence.
+\end{proof}
+
+In the example, the first iteration for $o$ starts with $\nxt o$. With (2) and (3) it gives the candidate $\lnot b$. The
+second starts with $\nxt(\lnot b\lor o)$ and gives $\lnot b$ again, so the loop is found.
+
+This search always works, but each iteration is a saturation of its own, and the lists can have exponentially many
+clauses. Section~\ref{sec:loops} is about avoiding it.
+
+\begin{origin}
+The algorithm is Dixon's \cite{Dix98}; computing the lists by step resolution, as here, is how \trp{} has always done it
+\cite{HK04}. Fernández Gago, Fisher and Dixon \cite{GFD02} describe a similar search that can use again what earlier
+searches have derived.
+\end{origin}
+
+\subsection{The whole procedure}
+\label{sec:procedure}
+
+\begin{center}
+\begin{minipage}{0.88\linewidth}
+\begin{enumerate}[label=\arabic*.]
+\item Add the clauses for the waiting propositions, and saturate.
+\item If the empty clause has been derived, answer \emph{unsatisfiable}.
+\item For one goal after the other, look for a loop. If one is found that gives a clause which is not superfluous, add its
+conclusions, saturate, and go back to 2.
+\item If no goal gives anything new, answer \emph{satisfiable}.
+\end{enumerate}
+\end{minipage}
+\end{center}
+The next round of searches starts after the goal that gave the last loop (\opt{select-by=RR}), so that every goal gets its turn.
+
+\begin{theorem}[Termination and completeness]
+\label{thm:complete}
+The procedure always ends. If it answers \emph{satisfiable}, the problem has a model.
+\end{theorem}
+\begin{proof}[Proof (outline)]
+There are finitely many clauses over the given propositions, a clause that has been removed as superfluous never
+comes back, and every round but the last adds one. So the procedure ends.
+
+Suppose that it ends without the empty clause. Call an assignment a \emph{good state} if it satisfies all universal
+clauses that are left. We need three facts.
+\begin{enumerate}[label=(\alph*)]
+\item \emph{Every good state has a good successor.} For a good state $x$ take the universal clauses and the $\nxt$-parts
+of the step clauses whose present part is false in $x$. Because the clause set is saturated, so is this smaller set,
+and it does not contain the empty clause: otherwise a universal clause would be false in $x$. By the completeness
+of ordered resolution it has a model, and this is the successor. In the same way some good state satisfies the
+initial clauses.
+\item \emph{No waiting state is in a loop.} In the last round the search for each goal $l$ gave nothing new. So
+$\lnot\w_l\lor l\lor C$ already holds in all good states, for every $C$ of the greatest loop. That is, no waiting state falsifies such a $C$.
+\item \emph{From a waiting state for $l$ one can reach a state with $l$.} Otherwise all states that can be reached
+from it would have $l$ false. Together they are a loop, against (b).
+\end{enumerate}
+Now build a path. Start with a good state that satisfies the initial clauses, and go through the goals in turn, again and
+again: if the present state waits for the goal, go to a state where it holds, otherwise go one step further. Every eventuality is
+fulfilled, because by (6)--(9) and their like a goal that is promised and does not hold is waited for until it comes. As there are finitely many
+states, the path can be closed to a cycle, which gives a model that can be written down.
+\end{proof}
+
+The proof uses only that certain clauses are present at the end. It does not ask where the others come from. This is
+what makes the optimisations below harmless: a rule may add \emph{any} clause that holds in every model, and may drop any
+clause that has become superfluous. The full proofs, for the calculus as programmed, are in
+\file{doc/pdr/TRP\_PDR\_hybrid\_proofs.pdf} and \file{doc/hybrid\_ideas/review\_completeness.md}. They were written and
+reviewed by hand, not with a proof assistant.
+
+\begin{origin}
+Completeness was first proved in \cite{FDP01}, with a graph of all possible states from which hopeless parts are
+deleted, and for the simplified calculus in \cite{DFK02}. The step from a saturated clause set to a successor state is the
+model construction of Bachmair and Ganzinger \cite{BG01}, which Ludwig and Hustadt \cite{LH09} applied to temporal
+clauses. They also showed that a prover must be careful to give every search its turn \cite{LH09b,LH10}.
+\end{origin}
+
+\section{Finding loops faster}
+\label{sec:loops}
+
+\subsection{Only waiting states matter}
+\label{sec:relevant}
+
+A conclusion $\lnot\w_l\lor l\lor C$ speaks only about waiting states for $l$. So a candidate $C$ in a loop search is useless if
+$\lnot\w_l\lor l\lor C$ is a tautology or contains a known universal clause: it is true in every waiting state.
+\trp{} drops such candidates after every iteration (\opt{relevant-loops}), and ends the search if none is left. Nothing
+is lost, since the successor of a waiting state for $l$ either has $l$ or is a waiting state again.
+
+Without this, many searches end with a loop that is correct but tells us nothing. On our test problems it avoids three
+quarters of the searches that find a loop, and saves about 9\% of the time.
+
+\begin{origin}
+This particular test is ours, as far as we know. The aim is older: Dixon has a paper on removing irrelevant
+information from temporal resolution \cite{Dix97}, which we could not get hold of.
+\end{origin}
+
+\subsection{Loops made of single literals}
+\label{sec:literal}
+
+Three quarters of the loops used in our refutations have a very simple form: every clause of $S$ is a single literal. In
+other words, there is a set $P$ of literals such that a waiting state with a literal of $P$ has only
+successors with $l$ false and again with a literal of $P$. ($S$ consists of the complements.) Call $P$ a \emph{literal loop}.
+
+The union of two literal loops is one, so there is a greatest literal loop. A SAT solver finds it from above
+(\opt{literal-loops}). Begin with all literals. Ask for a step from a waiting state $x$ with a literal of $P$ to a state
+$y$ that has $l$ or no literal of $P$. If there is such a step, none of the literals of $P$ that are true in $x$ can stay, so remove
+them all. Repeat until there is no such step.
+
+\begin{theorem}
+With $n$ propositions, at most $2n$ calls of the solver are needed, and the result is the greatest literal loop.
+\end{theorem}
+\begin{proof}
+Every step found removes at least one literal. When none is found, $P$ is a literal loop. No literal $p$ of the
+greatest literal loop $P^*$ is ever removed: as long as $P$ contains $P^*$, a waiting state $x$ with $p$ has only successors with $l$
+false and a literal of $P^*$, so of $P$, and is never the start of a step that is found. (The program asks first
+for steps to a state with $l$, then for the others. That is why two last calls without a step are needed, and why the literals $l$ and $\lnot\w_l$, which no waiting state has, are left out at the start.)
+\end{proof}
+
+Breadth-first search may need exponentially many clauses for the same loop. If the greatest literal loop gives
+nothing new, that search follows.
+
+\paragraph{Before the first saturation.} The solver needs only the clauses, not a saturated set. So \trp{} looks for
+literal loops, and for literals that are false in every state, before it begins to resolve (\opt{early-loops}).
+On large problems this matters: of 187 formulas that resolution did not solve in 10 seconds, 94 had never come to the
+first loop search.
+
+\begin{origin}
+Starting with all candidates and removing those refuted by a counterexample, until the greatest set that
+supports itself is left, is a well-known pattern. Van Eijk used it to find equivalent signals in circuits \cite{Eij00}, and
+Flanagan and Leino's Houdini to find program annotations \cite{FL01}. There the candidates that are left hold
+\emph{all together}; here it is enough that \emph{one} of them holds. Using a SAT solver to find the premises of the temporal rules is
+due to Williams and Konev \cite{WK13}, who list all minimal contradictory sets of step clauses. We know of
+no earlier use of the pattern for the loops of temporal resolution.
+\end{origin}
+
+\subsection{Loops made of candidates}
+\label{sec:candidates}
+
+Breadth-first search ends when an iteration changes nothing. But often \emph{some} of the candidates of an early
+iteration are a loop already. The question whether a list contains a loop is answered as in the last section.
+Start with the whole list as $S$, ask for a step that violates (\ref{eq:loop}), remove the clauses
+that are false at its beginning, and repeat. This gives the greatest loop within the list, with at most one call for each
+clause and two more. \trp{} does this after every iteration (\opt{candidate-loops}). If it finds a loop that gives something
+new, the search goes on for a while, since a greater loop saves later searches, and then uses the last one found.
+
+Two refinements belong to it.
+\begin{itemize}
+\item \emph{Shorter candidates} (\opt{shorten-candidates}). A literal of a candidate may be left out if the shorter clause is
+still false only in waiting states all of whose successors have $l$ false and falsify a clause of the previous list. The
+new list describes the same waiting states, and the next iteration has less to do.
+\item \emph{Unfinished iterations} (\opt{partial-lists}). Definition~\ref{def:loop} does not ask where the clauses of $S$
+come from. So if an iteration has to be stopped, the candidates derived so far are examined as well. Short clauses come first in
+a saturation, and the loops that are needed usually have short clauses.
+\end{itemize}
+
+The effect is large on some families. For example, one formula took more than 70 seconds and now takes 0.04; the
+candidates of unfinished iterations bring another from 14.7 seconds to 0.2.
+
+\begin{origin}
+The remark on literal loops applies here too. We know of no earlier use in temporal resolution.
+\end{origin}
+
+\subsection{A fair share for every goal}
+\label{sec:schedule}
+
+One goal with an exponential loop search can hold up the whole proof, although another has an easy loop. So
+searches are given limits (\opt{loop-limit}), counted in resolvents and not in seconds, which makes the behaviour the same on every
+machine. The limits are $L, 4L, 16L,\dots$ with $L=20{,}000$. On each level, every goal first gets a search
+up to the limit. Then the goals share, in turn, three times as much as that round could have cost. A new clause ends the
+round. If nothing new is found, the next level begins. When a search is stopped it counts as undecided, so
+the answer \emph{satisfiable} is given only when every goal has been searched to the end.
+
+\begin{theorem}
+\label{thm:schedule}
+Let $m$ be the number of goals. Let $c$ be the number of resolvents that the searches would need without limits, in the
+given order, until one gives something new, and $c'$ the number that the easiest successful goal needs. Then
+the searches with limits need at most $\max(mL,\tfrac{28}{9}c)+c$ resolvents, and also at most $\max(mL,\tfrac{28}{3}mc')$.
+\end{theorem}
+
+So apart from the fixed amount $mL$ the schedule is never more than about four times worse than the old order, and never
+more than $\tfrac{28}{3}m$ times worse than starting with the best goal. The proof adds up a geometric series; it is in
+\file{doc/hybrid\_ideas/F\_literal\_loops.md}.
+
+\begin{origin}
+Sharing time among tasks with geometrically growing limits is folklore; the classical analysis, for restarts of
+randomised algorithms, is by Luby, Sinclair and Zuckerman \cite{LSZ93}. The two-part level is what gives both bounds at once.
+\end{origin}
+
+\section{Keeping the clause set small}
+\label{sec:clauses}
+
+\subsection{The order of the propositions}
+\label{sec:ordering}
+
+Any order gives a complete calculus, but not every order is equally good. Ordered resolution removes the
+propositions one by one, beginning with the greatest. Removing a proposition with $p$ positive and $n$ negative
+occurrences replaces $p+n$ clauses by up to $p\cdot n$ others. So the default (\opt{ordering=product}) makes that
+proposition the greatest for which $pn-p-n$ is least. Of equals, the one that shares clauses with fewer others comes
+first. The order is computed once, from the input.
+
+\begin{origin}
+The connection between ordered resolution and elimination goes back to Davis and Putnam \cite{DP60}. Rish and Dechter
+\cite{RD00} studied how the order affects resolution, measured by the product of positive and negative occurrences
+(``diversity''), and proposed to choose the order by it. Bounded variable elimination in SAT solvers uses the
+same counts \cite{EB05}.
+\end{origin}
+
+\subsection{Shorter clauses}
+\label{sec:shorten}
+
+Resolution often derives a clause that is longer than necessary: some of its literals could be left out, but
+resolution finds this out much later, or never. A SAT solver finds it out at once.
+
+\begin{center}
+\fbox{\parbox{0.86\linewidth}{\textbf{Shortening.} Let $C$ be a clause that is about to be used, and $D$ a set of its present
+literals such that $T(x,y)\models D(x)$. Use the universal clause $D$ in place of $C$.}}
+\end{center}
+
+This is sound, because every state of a model has a next one, and the two satisfy $T$. It keeps completeness, because $D$ makes $C$
+superfluous. The solver first checks whether all present literals of $C$ will do as $D$. Then it tries to leave them out one
+at a time, and after each success keeps only those that it has used. Most attempts fail, and the failures
+are remembered as pairs of states $x,y$. They answer most later questions without a call. The work spent on this is limited to a
+share of the work of resolution.
+
+When a clause is only replaced if a \emph{universal} clause results, the search profits nearly always. Shorter
+\emph{step} clauses are a mixed blessing, since they give the loop searches more to do. They are therefore made only once a
+saturation has become very large (\opt{shorten-steps}).
+
+With shortening, \trp{} generated 41 million resolvents instead of 89 million on the formulas that it solved both with
+and without it, and solved 22 more within 10 seconds, losing one.
+
+\begin{origin}
+Replacing a clause by a part of it that a SAT solver proves is Korovin's \emph{global subsumption}, introduced in
+iProver \cite{Kor08} and also used in Vampire \cite{RS17}. SAT solvers do a similar thing to their own clauses, called
+vivification \cite{PHS08}. The question asked here, about a state \emph{and its successor}, is the one with which IC3
+\cite{Bra11} and SAT-based temporal provers learn clauses from a state that leads nowhere. What we add is the
+combination: global subsumption for temporal clauses, with the next moment taken into account.
+\end{origin}
+
+\subsection{Not saturating too much}
+\label{sec:limited}
+
+When a loop has been found, its conclusions are added and the clause set is saturated again. Most of the clauses that this
+derives turn out to be needed neither for the next loop nor for the refutation. So the saturation is stopped after some
+resolvents (option \opt{saturation-limit}; 1{,}000 at first, and a quarter more each time), and the loop searches go on
+with the clauses used so far. The rest waits. Only when a whole round of searches finds nothing new is the saturation
+finished, and if that changes the clause set, there is another round.
+
+This is sound, since being a loop does not depend on saturation. It is complete, since \emph{satisfiable} is still answered
+only after a finished saturation and a full round of searches. Some formulas not solved in a minute before now take less than a second.
+
+\begin{origin}
+Provers have long given up completeness, or postponed work, in order to use limited time well, for example with the
+limited resource strategy of Vampire \cite{RV03}, which discards clauses that it does not expect to reach in time. Here no clause is discarded. That loop search may begin before the clause set
+is saturated is implicit in the fair derivations of Ludwig and Hustadt \cite{LH09b}.
+\end{origin}
+
+\subsection{Invariants of the initial state}
+\label{sec:induction}
+
+A set $J$ of clauses is \emph{inductive} if it holds in the initial states and is preserved by every step. Then its clauses hold in
+every state, and can be added as universal clauses. \trp{} does not search for clever invariants. It writes down a short
+list of candidates and computes the greatest inductive subset, by removing whatever a counterexample refutes. The candidates are
+\begin{itemize}
+\item the literals that follow from the initial clauses by unit propagation, and
+\item clauses of the form $\w_l\lor m$, where $m$ follows from the goal $l$ by unit propagation. They say: either we still wait for $l$, or
+what $l$ brings has happened.
+\end{itemize}
+(The options are \opt{induction-candidates} and \opt{induction-aug}.) The second kind helps when several eventualities each start something that lasts. On one family of formulas,
+breadth-first search needs loops with $2^k$ clauses for $k$ eventualities; with these invariants every loop has one.
+
+\begin{origin}
+The greatest inductive subset is computed as in Houdini \cite{FL01} and in \cite{Eij00}. The candidates with waiting
+propositions are particular to temporal resolution, and we know of no earlier use.
+\end{origin}
+
+\subsection{Data structures}
+\label{sec:data}
+
+Most of the time of a resolution prover goes into testing whether a clause is superfluous. \trp{} keeps its
+clauses in a tree (a trie), ordered by literals. Version 3 has kept this idea, but stores the tree in
+arrays, not in linked nodes. Each branch carries 64-bit summaries of the literals below it, so that most branches are skipped
+without being visited. This and more compact clauses made resolution 7.8 times faster on a set of 131 problems, without
+changing a single inference.
+
+\begin{origin}
+The trie is that of the first version \cite{HK04}. Similar trees for subset queries are described by Hoffmann and Koehler \cite{HK99},
+and by Schulz \cite{Sch13} with a vector of features for each clause. The summary of a clause in 64 bits is taken from the SAT
+preprocessor SatELite \cite{EB05}.
+\end{origin}
+
+\section{Two searches beside resolution}
+\label{sec:beside}
+
+Resolution reasons about all states, whether they can be reached or not. The searches in this section start from the initial
+states. They run in threads of their own, and the first to find an answer gives it.
+
+\subsection{Looking for a model}
+\label{sec:lasso}
+
+A satisfiable problem has a model that consists of a finite path followed by a cycle, a \emph{lasso}. For $k=1,2,\dots$ a SAT solver is asked for a lasso
+of length $k$. This finds short models quickly, and never says anything about unsatisfiable problems.
+
+\begin{origin}
+This is bounded model checking, by Biere, Cimatti, Clarke and Zhu \cite{BCCZ99}; compact encodings for full LTL are due to Heljanko,
+Junttila and Latvala \cite{HJL05}.
+\end{origin}
+
+\subsection{Counting}
+\label{sec:counting}
+
+In a model, for each goal $l$, the condition $r_l=\lnot\w_l\lor l$ (``not waiting'') is true infinitely often: if we wait for $l$,
+then $l$ comes. Say that a \emph{round} is completed when each $r_l$ has been true at least once since the last round was completed. In a model
+infinitely many rounds are completed. So:
+
+\begin{center}
+\fbox{\parbox{0.86\linewidth}{\textbf{Counting rule.} If, for some number $R$, no path from an initial state completes $R$
+rounds, derive the empty clause.}}
+\end{center}
+
+The premise is a safety property, for which there are good algorithms (Section~\ref{sec:ic3}). \trp{} tries $R=1,2,3,\dots$. The number needed is often surprisingly small: in our first
+experiment 40 of 42 proofs needed only $R=1$ or $R=2$.
+Within the calculus the rule is less foreign than it looks. The proof that $R$ rounds are impossible is an invariant
+$I$ that mentions the counter. Cut into layers by the value of the counter, it is a list of loops.
+
+\begin{theorem}
+\label{thm:layers}
+Let $q$ be a new proposition that says that a round is completed. Suppose there are sets of states $I_0,\dots,I_R$ such that $I_0$ contains the
+initial states; a step from a state of $I_j$, $j<R$, leads to $I_j$ if $q$ is false in it and to $I_{j+1}$ if $q$ is true; and no state of $I_R$ has a
+successor. Then, once the definition of $q$ and the eventuality $\always\sometime q$ have been added, the empty clause can be derived by resolution and $R$ applications of the loop rule for the goal $q$.
+\end{theorem}
+\begin{proof}
+Step resolution excludes the states of $I_R$. Suppose that $I_{j+1}$ has been excluded. Then a state of $I_j$ with $q$
+has no successor left, and is excluded too. So from the other states of $I_j$ every step leads to a state of $I_j$ without
+$q$. They are a loop for $q$, and the rule excludes them. After $R$ loops $I_0$ is excluded, and with it all initial states.
+\end{proof}
+
+Conversely, loops help counting. Suppose that every state has a successor and that at most $K$ rounds can be completed. Now apply the
+loop rule to every goal in turn, each time with the greatest loop, and saturate. Then at most $K-1$ rounds can be completed. The
+reason is that from a state that survives all this, one could go to a state that meets the first goal, from there to one
+that meets the second, and so on. So any path that is left could have been continued by one more round before.
+
+\begin{origin}
+The rule is $k$-liveness, by Claessen and Sörensson \cite{CS12}. They also describe how to combine several goals into one signal, with a memory for each. That a certificate for
+$k$-liveness falls into one part for each value of the counter is known as well: Griggio, Roveri and Tonetta use this for certified proofs
+\cite{GRT18,GRT21}, and Sindoni, Griggio and Tonetta \cite{SGT25} read the parts in reverse order, as in the proof above. Theorem~\ref{thm:layers} says the same thing for
+clausal temporal resolution. We have not seen the converse elsewhere, but have not searched for it systematically.
+\end{origin}
+
+\subsection{Walking from goal to goal}
+\label{sec:walk}
+
+The searches of Section~\ref{sec:loops} begin at a goal and work backwards over all states. The \emph{loop walk} (\opt{loop-walk}) goes
+forwards. It keeps a path from an initial state and tries to extend it (Figure~\ref{fig:walk}). Let $x$ be the last state.
+
+\begin{enumerate}
+\item If $x$ has no successor, exclude it, together with as many similar states as possible.
+\item Otherwise choose a goal $l$ that has not been met in this round, and ask whether a state with $r_l$ can be reached from $x$.
+\item \emph{If so}, add the way there to the path. If this leads to a state that was visited before, and all goals have been met
+since then, the path is a model.
+\item \emph{If not}, the answer comes with an invariant $J$: a set of clauses that holds in $x$, is preserved by
+all steps, and excludes $r_l$. The states with $J$ are a loop. Exclude them.
+\item After an exclusion, go back to the last state of the path that is still allowed. If there is none, begin with another initial state. If
+there is none of those either, the problem is unsatisfiable.
+\end{enumerate}
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}[>=Stealth,font=\small,st/.style={circle,draw,inner sep=0pt,minimum size=5.5mm,fill=white},go/.style={st,fill=green!15}]
+\node[st] (a) at (0,0) {}; \node[go] (b) at (2.1,0.35) {$r_1$}; \node[go] (c) at (4.3,0) {$r_2$}; \node[go] (d) at (6.4,0.35) {$r_1$};
+\node[st] (x) at (8.4,0) {$x$};
+\begin{scope}[on background layer]
+\draw[fill=blue!7,draw=bar,thick] (9.15,-0.05) ellipse (15mm and 10mm);
+\end{scope}
+\draw[->] (-0.9,0)--(a); \draw[->,decorate,decoration={snake,amplitude=.5mm,segment length=3.2mm,post length=1.5mm}] (a)--(b);
+\draw[->,decorate,decoration={snake,amplitude=.5mm,segment length=3.2mm,post length=1.5mm}] (b)--(c);
+\draw[->,decorate,decoration={snake,amplitude=.5mm,segment length=3.2mm,post length=1.5mm}] (c)--(d);
+\draw[->] (d)--(x);
+\node at (9.7,0) {$J$};
+\node[go] (g) at (12.4,0) {$r_2$}; \draw[->,densely dashed,gray] (10.7,0)-- node[above,gray]{no way} (g);
+\draw[->,gray] (8.35,-0.75) to[bend left=30] node[below left=0.5mm and -7mm,black]{exclude $J$ and go back} (6.45,-0.05);
+\node[below=1mm of a] {initial};
+\end{tikzpicture}
+\caption{The loop walk. The goal $r_2$ cannot be reached from $x$. The reason $J$ is a loop that contains $x$, so it is one that matters.}
+\label{fig:walk}
+\end{figure}
+
+\begin{theorem}
+The walk always ends, and its answer is correct.
+\end{theorem}
+\begin{proof}
+Every exclusion is a sound conclusion, by step resolution in 1 and by the loop rule in 4, and removes at least one of finitely
+many states. So there are finitely many exclusions. Between two of them the path only grows, and at some time a state comes back with the same goals met in the
+current round. The set of goals met grows within a round, so a round has been completed in between, all goals have been met,
+and step 3 ends the walk. The model found is correct because every $r_l$ is true infinitely often, and then every promise is kept.
+\end{proof}
+
+In step 4 the conclusion says that some clause of $J$ is false. This is a disjunction of conjunctions. Each conjunction gets a
+name, and the conclusion becomes an ordinary universal clause.
+
+The walk has two advantages over the backward searches: every loop it finds contains a state that can be reached, and it finds models too. It shares its thread with the counting rule. They take turns, the turns
+get longer, and the counting rule uses the loops found by the walk, which can only lower the number of rounds it needs.
+
+Is counting then still needed? The answer depends on the problems. On circuits the walk alone does slightly better than both together (it
+solved 161 of 230 instead of 155). On formulas it does worse: it lost four of 13{,}528 within 10 seconds, and on 35 of the hardest it solved 17 within a minute instead
+of 21. We have kept both, because formulas are what \trp{} is mainly made for.
+
+\begin{origin}
+The walk is not a new algorithm. For one goal it is rlive, by Xia, Cimatti, Griggio and Li \cite{XCGL24}: the depth-first search from goal to goal, the invariant
+that is excluded when a goal cannot be reached (they call it a \emph{shoal}), and the treatment of states without successor are all theirs. Excluding invariants already plays a part in FAIR
+\cite{BSHZ11} and in its combination with counting \cite{INB18}. Sindoni, Griggio and Tonetta \cite{SGT25} express rlive as a rule of temporal deduction and check its proofs with PVS, for
+one goal; they mention several goals as future work. What is added here is modest: several goals are kept apart and chosen from, instead of being merged into one; they
+may depend on conditions; and each exclusion is a conclusion of the loop rule, so that the refutation is an ordinary one in the calculus of Section~\ref{sec:calculus}.
+We know of no earlier use in clausal temporal resolution.
+\end{origin}
+
+\subsection{The reachability engine}
+\label{sec:ic3}
+
+Counting and walk both ask: can a state with a certain property be reached? The answer comes from an IC3 search. It keeps a sequence of clause sets,
+the $k$-th of which describes the states that may be reachable in $k$ steps, and refines them wherever a possible way to the target shows up, until such a way turns out to be real or one of
+the sets is an invariant. Our version is written for clause sets.
+\begin{itemize}
+\item It learns only about \emph{state propositions}, those that a step clause or an initial clause can speak about. In a
+circuit these are the latches, a small part of all signals.
+\item Propositions that are defined by others are computed, not guessed.
+\item When a step leads to a bad state, the part of the state that matters is found by following the clauses backwards, without
+a call of the solver.
+\item What has been learned is kept, both from $R$ rounds to $R+1$ and when the walk returns to a state.
+\end{itemize}
+
+\begin{origin}
+IC3 is Bradley's \cite{Bra11}. The implementation follows Eén, Mishchenko and Brayton \cite{EMB11} in many points, the generalisation of clauses Hassan, Bradley and Somenzi \cite{HBS13}. Reducing a
+state to the part that matters is done with three-valued simulation in \cite{EMB11} and with a SAT solver in \cite{CIMMN11}; ours is a variant of the former for clauses. Keeping the clauses while
+the counter grows is part of $k$-liveness as published \cite{CS12}.
+\end{origin}
+
+\section{Proofs and models}
+\label{sec:proofs}
+
+With \opt{proof=FILE} the program writes down why its answer is right: a refutation or a model. A second program, \file{trp\_check}, reads the clauses and this file and checks
+them. It has some 1{,}500 lines, contains no search and no SAT solver, and shares no code with the prover. So one need not trust the prover, nor CaDiCaL. What has to be trusted is the
+checker and, if the input was a formula, its translation into clauses.
+
+A refutation has three kinds of entries.
+\begin{itemize}
+\item \emph{Definitions} of new propositions: waiting propositions, names for conjunctions, and the counter.
+\item \emph{Propositional steps}, over a state and the next one. Each names the earlier clauses that it uses, in the order in which unit propagation needs
+them.
+\item \emph{Blocks} for the two temporal rules, loops and induction. A block contains its hypotheses, the propositional steps that
+justify (\ref{eq:loop}) for a loop, or that an invariant is preserved, and the conclusions.
+\end{itemize}
+This is the block for the first loop of the example. The propositions $o$, $b$ and $\w_o$ have the numbers 2, 3 and~4, a minus sign is a negation, and the loop's clause is written with the condition that we are waiting:
+\begin{center}
+\small
+\begin{tabular}{@{}p{0.36\linewidth}p{0.55\linewidth}@{}}
+\verb|l 9| & a loop for the goal of clause 9, which is $\lnot\w_o\lor\sometime o$\\
+\verb|h 10 -3 -4 2 0| & the loop has one clause, $\lnot b\lor\lnot\w_o\lor o$\\
+\verb|r 11 S -3 0 0 2 3 6 -2 4 10 0| & a waiting state with $b$ has only successors where\\
+\verb|r 12 S -3 0 0 11 0| & \quad $o$ and this clause are false again\\
+\verb|p 10 12| & so (\ref{eq:loop}) holds for the clause\\
+\verb|c 13 -3 -4 2 0 10 0| & conclusion 13: $\lnot b\lor\lnot\w_o\lor o$\\
+\verb|e| & end of the block
+\end{tabular}
+\end{center}
+
+The search records only little. When it has found the empty clause, the proof is built backwards from it, and only for what is needed.
+At this point the questions once answered by a SAT solver are asked again, and the solver writes its reasons, which are then copied into the proof.
+
+A model is a list of states and the number of the state to which the last one returns. The lasso search and the walk have one at hand. After a saturation it must be built. The proof of
+Theorem~\ref{thm:complete} shows how: go from goal to goal, and never look back.
+
+\begin{origin}
+Propositional steps with hints are those of the LRAT format for SAT solvers \cite{CHHKS17}. CaDiCaL's record of repeated calls is in the format LIDRUP \cite{FPFB24}. Schuppan
+\cite{Sch16} already extracted the used part of a \trp{} refutation, in order to explain why a specification is contradictory. Certified liveness proofs were known in
+model checking: by Kuismin and Heljanko \cite{KH13}, by Griggio, Roveri and Tonetta for $k$-liveness \cite{GRT18,GRT21}, and by Sindoni and others for rlive \cite{SGT25}. Building models from
+saturated temporal clauses is Ludwig and Hustadt's idea \cite{LH09}; our construction asks a SAT solver for the way from goal to goal.
+\end{origin}
+
+\section{What the optimisations bring}
+\label{sec:experiments}
+
+The figures below come from one comparison of versions 3.0, 3.1 and 3.2 with their default options, made for this document. All
+three ran on the same five Linux machines, five problems at a time on a machine with eight hardware threads. Each problem had 10 seconds if it is a formula and 60 if it is a
+circuit. No two answers contradicted each other.
+
+\begin{itemize}
+\item \emph{Formulas.} The 7{,}446 problems of Schuppan and Darmawan \cite{SD11}, which contain those of Rozier and Vardi
+\cite{RV10} and of Hustadt and Schmidt \cite{HS02}; and 6{,}082 others, among them the parameterised families that the
+tool \texttt{genltl} of Spot \cite{DL22} writes, formulas from the solver test SpecBCFuzz \cite{CDC24}, and formulas from
+the benchmarks of BLACK \cite{GGMV24}. The optimisations were chosen with these problems in view.
+\item \emph{Circuits.} 310 circuits with a liveness property from the Hardware Model Checking Competitions of 2011, 2012 and 2025, in
+the AIGER format \cite{BHW11}, translated into clauses. They are those with at most 50{,}000 clauses. The loop walk and the reachability engine were developed with 80 of them. The other
+230 were kept apart and used only for measuring.
+\end{itemize}
+
+\begin{center}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+ & Problems & 3.0 & 3.1 & 3.2\\
+\midrule
+Formulas solved in 10 s & 13{,}528 & 13{,}376 & 13{,}425 & 13{,}502\\
+\quad Schuppan and Darmawan & 7{,}446 & 7{,}417 & 7{,}415 & 7{,}427\\
+\quad others & 6{,}082 & 5{,}959 & 6{,}010 & 6{,}075\\
+Seconds on those that all three solve & & 1{,}040 & 665 & 330\\
+\midrule
+Circuits solved in 60 s & 310 & 124 & 131 & 203\\
+\quad not used in development & 230 & 106 & 113 & 155\\
+\quad used in development & 80 & 18 & 18 & 48\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The set of formulas is nearly exhausted: version 3.2 leaves 26 of them open, three of which it cannot read. One formula that versions 3.0 and 3.1 solved in 7.5 seconds
+now takes slightly more than 10. The circuits say more about the progress, and about how far there is to go. Version 3.2 solves every circuit that the other two solve. For comparison, LS4 solved 127 of the 310 circuits in 60
+seconds, seven of which \trp{} 3.2 did not solve.
+
+What did each idea contribute? The next table gives the number of formulas solved within 10 seconds before and after it was built in. Each line is a comparison of its own, made at the
+time, so the lines do not add up exactly. ``Alone'' means resolution without the two other searches.
+
+\begin{center}
+\small
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+ & & \multicolumn{2}{c}{Default} & \multicolumn{2}{c@{}}{Alone}\\
+\cmidrule(lr){3-4}\cmidrule(l){5-6}
+Idea & Section & before & after & before & after\\
+\midrule
+Order of the propositions & \ref{sec:ordering} & 13{,}356 & 13{,}385 & 13{,}215 & 13{,}284\\
+Literal loops and schedule & \ref{sec:literal}, \ref{sec:schedule} & 13{,}384 & 13{,}420 & 13{,}278 & 13{,}329\\
+Literal loops before the first saturation & \ref{sec:literal} & 13{,}421 & 13{,}431 & 13{,}330 & 13{,}338\\
+Shorter clauses & \ref{sec:shorten} & 13{,}431 & 13{,}452 & 13{,}339 & 13{,}368\\
+Loops made of candidates & \ref{sec:candidates} & 13{,}454 & 13{,}474 & 13{,}371 & 13{,}392\\
+Shorter candidates & \ref{sec:candidates} & 13{,}473 & 13{,}478 & 13{,}389 & 13{,}401\\
+Limited saturation & \ref{sec:limited} & 13{,}476 & 13{,}479 & 13{,}403 & 13{,}406\\
+Unfinished iterations & \ref{sec:candidates} & 13{,}479 & 13{,}491 & 13{,}405 & 13{,}419\\
+Loop walk, new reachability engine & \ref{sec:walk}, \ref{sec:ic3} & 13{,}489 & 13{,}503 & & \\
+\bottomrule
+\end{tabular}
+\end{center}
+(The first line is for 13{,}525 formulas and an earlier program.)
+
+\paragraph{Problems of another kind.} Satisfiability of quantified Boolean formulas and of formulas of modal logic K can be translated into temporal clauses. On 793 such problems the newest optimisations (loops made of candidates, limited saturation and the loop walk) made
+no difference: 384 were solved before and after. These problems have no eventualities, so there are no loops to find.
+
+\paragraph{Checking.} In the tests of version 3.2, \file{trp\_check} accepted every proof and model that the prover wrote: for all circuits that were solved, for some 1{,}500 small problems, and for
+thousands of random ones, whose answers were also compared with those of resolution alone.
+
+
+\section{What is old and what may be new}
+\label{sec:credit}
+
+\begin{center}
+\small
+\renewcommand{\arraystretch}{1.18}
+\begin{tabular}{@{}>{\raggedright}p{0.21\linewidth}>{\raggedright}p{0.35\linewidth}>{\raggedright\arraybackslash}p{0.37\linewidth}@{}}
+\toprule
+Idea & Known from & What \trp{} 3 adds\\
+\midrule
+clauses, step resolution, waiting propositions & Fisher \cite{Fis91}; Fisher, Dixon, Peim \cite{FDP01} & nothing\\
+loop rule with one conclusion & Degtyarev, Fisher, Konev \cite{DFK02} & applied to ``not waiting''\\
+breadth-first loop search & Dixon \cite{Dix98}; Hustadt, Konev \cite{HK04} & restriction to waiting states\\
+loops of literals and of candidates & pattern: van Eijk \cite{Eij00}, Houdini \cite{FL01}; SAT solver for temporal premises: Williams, Konev \cite{WK13} & \emph{use for loops}; shorter candidates; unfinished iterations\\
+limits for loop searches & folklore; Luby and others \cite{LSZ93} & a schedule with two bounds\\
+order of propositions & Davis, Putnam \cite{DP60}; Rish, Dechter \cite{RD00}; Eén, Biere \cite{EB05} & nothing but the choice\\
+shorter clauses & Korovin \cite{Kor08}; Reger, Suda \cite{RS17}; IC3 \cite{Bra11} & use over two moments\\
+limited saturation & Riazanov, Voronkov \cite{RV03}; Ludwig, Hustadt \cite{LH09b} & clauses are postponed, not discarded\\
+invariants from candidates & Houdini \cite{FL01} & \emph{candidates with waiting propositions}\\
+lasso search & Biere and others \cite{BCCZ99} & nothing\\
+counting & Claessen, Sörensson \cite{CS12}; layers: \cite{GRT18,SGT25} & translation into loops; \emph{loops lower the bound}\\
+loop walk & rlive \cite{XCGL24}; as a rule: \cite{SGT25} & \emph{several conditional goals}; refutations in the calculus\\
+reachability & IC3 \cite{Bra11,EMB11,HBS13} & version for clause sets\\
+proofs & LRAT \cite{CHHKS17}; \cite{Sch16,GRT21,SGT25} & format and checker for temporal resolution\\
+\bottomrule
+\end{tabular}
+\end{center}
+\noindent Italics mark what may be new, with the reservation made in the introduction.
+
+In short, no rule of the calculus is new, and most of the optimisations apply known ideas to clausal temporal resolution. Four things may go further.
+\begin{enumerate}
+\item Loops are found from above with a SAT solver, among literals, among the candidates of an iteration, or among those of an unfinished one (Sections~\ref{sec:literal}
+and~\ref{sec:candidates}). The technique of filtering is known. Its use for loops seems to be new, and it is the part with the greatest effect on formulas.
+\item Invariants may speak about waiting (Section~\ref{sec:induction}). On one family of formulas they replace loops with exponentially many clauses by loops with one.
+\item Each pass of the loop rule over all goals lowers the number of rounds that counting has to exclude (Section~\ref{sec:counting}). This is a small observation, but it
+connects two methods that look different.
+\item The walk treats several conditional goals (Section~\ref{sec:walk}), a small step beyond rlive.
+\end{enumerate}
+
+\section{Limits}
+
+\begin{itemize}
+\item Resolution has no short proofs for some simple facts, such as the pigeonhole principle. Formulas that contain them are hard for \trp{}, too, and
+no strategy of this document changes that.
+\item Problems in which something counts to a large number are hard for resolution, because each value is treated separately.
+\item Large hardware designs, with more than some 50{,}000 clauses, are still out of reach. Specialised model checkers do much better there.
+\item The default uses up to three threads. On a machine with a single free processor core the searches slow each other down; we have not measured by how much.
+\item The strategies were chosen by experiments on the problems of Section~\ref{sec:experiments}. The held-out circuits show that part of the gain carries over to other problems, but how much depends on the problem.
+\end{itemize}
+
+\section*{Acknowledgements}
+\addcontentsline{toc}{section}{Acknowledgements}
+
+The changes since version 2.2, and this document, were developed with the help of Claude (Anthropic). A mistake in the first
+version of the bound in Theorem~\ref{thm:schedule}, and a gap in the treatment of goals that are false in every state, were found in reviews by ChatGPT and Codex (OpenAI).
+\trp{} uses the SAT solver CaDiCaL by Armin Biere and others.
+
+\appendix
+\section{Where to find it}
+
+In a build with CaDiCaL everything is switched on by default, except for the old translation (\opt{ltl-legacy}) and the writing of proofs (\opt{proof}); \opt{no-lasso} switches the lasso search off. \texttt{trp++ -{}-help} describes all options and their values. The notes are in \file{doc/hybrid\_ideas} unless something else is said. They are working notes with full proofs, measurements and
+the experiments that failed.
+\begin{center}
+\small
+\footnotesize
+\begin{tabular}{@{}l>{\raggedright}p{0.215\linewidth}>{\raggedright}p{0.35\linewidth}>{\raggedright\arraybackslash}p{0.27\linewidth}@{}}
+\toprule
+Section & Option & Source file (in \file{src}) & Note\\
+\midrule
+\ref{sec:translation} & \opt{ltl-legacy}  & \file{ltl/} & \file{doc/ltl\_input.md}\\
+\ref{sec:relevant} & \opt{relevant-loops} & \file{loop\_search/\allowbreak loopsearch.h} & \file{results\_relevant\_loops.md}\\
+\ref{sec:literal} & \opt{literal-loops}, \opt{early-loops} & \file{loop\_search/\allowbreak literalloops.h} & \file{F\_literal\_loops.md}\\
+\ref{sec:candidates} & \opt{candidate-loops} and others & \file{loop\_search/\allowbreak candidateloops.h} & \file{H\_candidate\_loops.md}\\
+\ref{sec:schedule} & \opt{loop-limit} & \file{prover/schedule.h} & \file{F\_literal\_loops.md}\\
+\ref{sec:ordering} & \opt{ordering} & \file{prover/} & \file{doc/ordering.md}\\
+\ref{sec:shorten} & \opt{shorten} & \file{loop\_search/\allowbreak shortening.h} & \file{G\_clause\_shortening.md}\\
+\ref{sec:limited} & \opt{saturation-limit} & \file{prover/search.h} & \file{I\_limited\_saturation.md}\\
+\ref{sec:induction} & \opt{induction-aug} and others & \file{temporal\_resolution/\allowbreak inductionrule.h} & \file{results\_induction\_aug.md}\\
+\ref{sec:data} & & \file{stl\_tim/} & \file{doc/data\_structures.md}\\
+\ref{sec:lasso} & \opt{no-lasso} & \file{loop\_search/\allowbreak lassosearch.h} & \\
+\ref{sec:counting} & \opt{counting} & \file{temporal\_resolution/\allowbreak countingrule.h} & \file{E\_counting\_and\_loops.md}\\
+\ref{sec:walk} & \opt{loop-walk} & \file{temporal\_resolution/\allowbreak loopwalk.h} & \file{J\_loop\_walk.md}\\
+\ref{sec:ic3} & & \file{temporal\_resolution/\allowbreak reachability.h} & \file{J\_loop\_walk.md}\\
+\ref{sec:proofs} & \opt{proof} & \file{proof/}, \file{tools/trp\_check.cc} & \file{doc/proof\_format.md}\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{thebibliography}{GHLNO13}\small
+\setlength{\itemsep}{2pt}
+
+\bibitem[BCCZ99]{BCCZ99} A. Biere, A. Cimatti, E. Clarke, Y. Zhu. Symbolic model checking without BDDs. \emph{TACAS 1999}, LNCS 1579, pp. 193--207.
+\bibitem[BFFFFP24]{BFFFFP24} A. Biere, T. Faller, K. Fazekas, M. Fleury, N. Froleyks, F. Pollitt. CaDiCaL 2.0. \emph{CAV 2024}, LNCS 14681, pp. 133--152.
+\bibitem[BG01]{BG01} L. Bachmair, H. Ganzinger. Resolution theorem proving. In: \emph{Handbook of Automated Reasoning}, vol. I, Elsevier and MIT Press, 2001, pp. 19--99.
+\bibitem[BHW11]{BHW11} A. Biere, K. Heljanko, S. Wieringa. AIGER 1.9 and beyond. Technical Report 11/2, Johannes Kepler University Linz, 2011.
+\bibitem[Bra11]{Bra11} A. R. Bradley. SAT-based model checking without unrolling. \emph{VMCAI 2011}, LNCS 6538, pp. 70--87.
+\bibitem[BSHZ11]{BSHZ11} A. R. Bradley, F. Somenzi, Z. Hassan, Y. Zhang. An incremental approach to model checking progress properties. \emph{FMCAD 2011}, pp. 144--153.
+\bibitem[CDC24]{CDC24} L. Carvalho, R. Degiovanni, M. Cordy, N. Aguirre, Y. Le Traon, M. Papadakis. SpecBCFuzz: fuzzing LTL solvers with boundary conditions. \emph{ICSE 2024}.
+\bibitem[CHHKS17]{CHHKS17} L. Cruz-Filipe, M. Heule, W. Hunt, M. Kaufmann, P. Schneider-Kamp. Efficient certified RAT verification. \emph{CADE-26}, LNCS 10395, 2017, pp. 220--236.
+\bibitem[CIMMN11]{CIMMN11} H. Chockler, A. Ivrii, A. Matsliah, S. Moran, Z. Nevo. Incremental formal verification of hardware. \emph{FMCAD 2011}.
+\bibitem[CS12]{CS12} K. Claessen, N. Sörensson. A liveness checking algorithm that counts. \emph{FMCAD 2012}, pp. 52--59.
+\bibitem[DFK02]{DFK02} A. Degtyarev, M. Fisher, B. Konev. A simplified clausal resolution procedure for propositional linear-time temporal logic. \emph{TABLEAUX 2002}, LNCS 2381, pp. 85--99.
+\bibitem[Dix97]{Dix97} C. Dixon. Temporal resolution: removing irrelevant information. \emph{TIME 1997}.
+\bibitem[Dix98]{Dix98} C. Dixon. Temporal resolution using a breadth-first search algorithm. \emph{Annals of Mathematics and Artificial Intelligence} 22:87--115, 1998.
+\bibitem[DL22]{DL22} A. Duret-Lutz et al. From Spot 2.0 to Spot 2.10: what's new? \emph{CAV 2022}, LNCS 13372, pp. 174--187.
+\bibitem[DKS97]{DKS97} J. Denzinger, M. Kronenburg, S. Schulz. DISCOUNT: a distributed and learning equational prover. \emph{Journal of Automated Reasoning} 18(2):189--198, 1997.
+\bibitem[DP60]{DP60} M. Davis, H. Putnam. A computing procedure for quantification theory. \emph{Journal of the ACM} 7(3):201--215, 1960.
+\bibitem[EB05]{EB05} N. Eén, A. Biere. Effective preprocessing in SAT through variable and clause elimination. \emph{SAT 2005}, LNCS 3569, pp. 61--75.
+\bibitem[Eij00]{Eij00} C. A. J. van Eijk. Sequential equivalence checking based on structural similarities. \emph{IEEE Transactions on Computer-Aided Design} 19(7):814--819, 2000.
+\bibitem[EMB11]{EMB11} N. Eén, A. Mishchenko, R. Brayton. Efficient implementation of property directed reachability. \emph{FMCAD 2011}, pp. 125--134.
+\bibitem[FDP01]{FDP01} M. Fisher, C. Dixon, M. Peim. Clausal temporal resolution. \emph{ACM Transactions on Computational Logic} 2(1):12--56, 2001.
+\bibitem[Fis91]{Fis91} M. Fisher. A resolution method for temporal logic. \emph{IJCAI 1991}, pp. 99--103.
+\bibitem[FL01]{FL01} C. Flanagan, K. R. M. Leino. Houdini, an annotation assistant for ESC/Java. \emph{FME 2001}, LNCS 2021.
+\bibitem[FPFB24]{FPFB24} K. Fazekas, F. Pollitt, M. Fleury, A. Biere. Certifying incremental SAT solving. \emph{LPAR 2024}, EPiC Series in Computing 100, pp. 321--340.
+\bibitem[GFD02]{GFD02} M. C. Fernández Gago, M. Fisher, C. Dixon. Algorithms for guiding clausal temporal resolution. \emph{KI 2002}, LNAI 2479, pp. 235--249.
+\bibitem[GGMV24]{GGMV24} L. Geatti, N. Gigante, A. Montanari, G. Venturato. SAT meets tableaux for linear temporal logic satisfiability. \emph{Journal of Automated Reasoning}, 2024.
+\bibitem[GHLNO13]{GHLNO13} J. Gaintzarain, M. Hermo, P. Lucio, M. Navarro, F. Orejas. Invariant-free clausal temporal resolution. \emph{Journal of Automated Reasoning}, 2013 (online 2011).
+\bibitem[GRT18]{GRT18} A. Griggio, M. Roveri, S. Tonetta. Certifying proofs for LTL model checking. \emph{FMCAD 2018}, pp. 225--233.
+\bibitem[GRT21]{GRT21} A. Griggio, M. Roveri, S. Tonetta. Certifying proofs for SAT-based model checking. \emph{Formal Methods in System Design} 57(2):178--210, 2021.
+\bibitem[HBS13]{HBS13} Z. Hassan, A. R. Bradley, F. Somenzi. Better generalization in IC3. \emph{FMCAD 2013}, pp. 157--164.
+\bibitem[HJL05]{HJL05} K. Heljanko, T. Junttila, T. Latvala. Incremental and complete bounded model checking for full PLTL. \emph{CAV 2005}, LNCS 3576, pp. 98--111.
+\bibitem[HK99]{HK99} J. Hoffmann, J. Koehler. A new method to index and query sets. \emph{IJCAI 1999}, pp. 462--467.
+\bibitem[HK03]{HK03} U. Hustadt, B. Konev. TRP++ 2.0: a temporal resolution prover. \emph{CADE-19}, LNCS 2741, 2003, pp. 274--278.
+\bibitem[HK04]{HK04} U. Hustadt, B. Konev. TRP++: a temporal resolution prover. In: \emph{Collegium Logicum} 8, Kurt Gödel Society, 2004.
+\bibitem[HS02]{HS02} U. Hustadt, R. A. Schmidt. Scientific benchmarking with temporal logic decision procedures. \emph{KR 2002}.
+\bibitem[INB18]{INB18} A. Ivrii, Z. Nevo, J. Baumgartner. k-FAIR = k-LIVENESS + FAIR: revisiting SAT-based liveness algorithms. \emph{FMCAD 2018}.
+\bibitem[KDDFH05]{KDDFH05} B. Konev, A. Degtyarev, C. Dixon, M. Fisher, U. Hustadt. Mechanising first-order temporal resolution. \emph{Information and Computation} 199(1--2):55--86, 2005.
+\bibitem[KH13]{KH13} T. Kuismin, K. Heljanko. Increasing confidence in liveness model checking results with proofs. \emph{HVC 2013}, LNCS 8244.
+\bibitem[Kor08]{Kor08} K. Korovin. iProver: an instantiation-based theorem prover for first-order logic. \emph{IJCAR 2008}, LNCS 5195.
+\bibitem[LH09]{LH09} M. Ludwig, U. Hustadt. Resolution-based model construction for PLTL. \emph{TIME 2009}, pp. 73--80.
+\bibitem[LH09b]{LH09b} M. Ludwig, U. Hustadt. Fair derivations in monodic temporal reasoning. \emph{CADE-22}, LNCS 5663, 2009, pp. 261--276.
+\bibitem[LH10]{LH10} M. Ludwig, U. Hustadt. Implementing a fair monodic temporal logic prover. \emph{AI Communications} 23(2--3):69--96, 2010.
+\bibitem[LSZ93]{LSZ93} M. Luby, A. Sinclair, D. Zuckerman. Optimal speedup of Las Vegas algorithms. \emph{Information Processing Letters} 47(4):173--180, 1993.
+\bibitem[LZPV15]{LZPV15} J. Li, S. Zhu, G. Pu, M. Y. Vardi. SAT-based explicit LTL reasoning. \emph{HVC 2015}; arXiv:1507.02519.
+\bibitem[PG86]{PG86} D. A. Plaisted, S. Greenbaum. A structure-preserving clause form translation. \emph{Journal of Symbolic Computation} 2(3):293--304, 1986.
+\bibitem[PHS08]{PHS08} C. Piette, Y. Hamadi, L. Saïs. Vivifying propositional clausal formulae. \emph{ECAI 2008}, pp. 525--529.
+\bibitem[RD00]{RD00} I. Rish, R. Dechter. Resolution versus search: two strategies for SAT. \emph{Journal of Automated Reasoning} 24(1/2):225--275, 2000.
+\bibitem[RS17]{RS17} G. Reger, M. Suda. Global subsumption revisited (briefly). \emph{Vampire 2016}, EPiC Series in Computing 44, 2017.
+\bibitem[RV03]{RV03} A. Riazanov, A. Voronkov. Limited resource strategy in resolution theorem proving. \emph{Journal of Symbolic Computation} 36(1--2):101--115, 2003.
+\bibitem[RV10]{RV10} K. Y. Rozier, M. Y. Vardi. LTL satisfiability checking. \emph{International Journal on Software Tools for Technology Transfer}, 2010.
+\bibitem[Sch13]{Sch13} S. Schulz. Simple and efficient clause subsumption with feature vector indexing. In: \emph{Automated Reasoning and Mathematics}, LNCS 7788, 2013, pp. 45--67.
+\bibitem[Sch16]{Sch16} V. Schuppan. Extracting unsatisfiable cores for LTL via temporal resolution. \emph{Acta Informatica} 53:247--299, 2016.
+\bibitem[SD11]{SD11} V. Schuppan, L. Darmawan. Evaluating LTL satisfiability solvers. \emph{ATVA 2011}, LNCS 6996, pp. 397--413.
+\bibitem[SGT25]{SGT25} G. Sindoni, A. Griggio, S. Tonetta. Certifying rlive: a new proof strategy for liveness model checking. \emph{FroCoS 2025}, pp. 386--403.
+\bibitem[Sud13]{Sud13} M. Suda. Variable and clause elimination for LTL satisfiability checking. arXiv:1306.5539, 2013.
+\bibitem[SW12]{SW12} M. Suda, C. Weidenbach. A PLTL-prover based on labelled superposition with partial model guidance. \emph{IJCAR 2012}, LNCS 7364, pp. 537--543.
+\bibitem[Tse83]{Tse83} G. S. Tseitin. On the complexity of derivation in propositional calculus (1968). Reprinted in: \emph{Automation of Reasoning} 2, Springer, 1983, pp. 466--483.
+\bibitem[WK13]{WK13} R. Williams, B. Konev. Propositional temporal proving with reductions to a SAT problem. \emph{CADE-24}, 2013.
+\bibitem[XCGL24]{XCGL24} Y. Xia, A. Cimatti, A. Griggio, J. Li. Avoiding the shoals: a new approach to liveness checking. \emph{CAV 2024}, LNCS 14681, pp. 234--254.
+\end{thebibliography}
+
+\end{document}

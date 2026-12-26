@@ -21,6 +21,14 @@ By default it makes a smaller SNF than the clausifier; with `--ltl-legacy`
 (`ltl2snf --legacy`) it produces, for every formula the clausifier accepts,
 the same SNF, so the clausifier is kept as the reference.
 
+## How it works
+
+[doc/calculus/TRP_calculus.pdf](doc/calculus/TRP_calculus.pdf) describes the calculus and the
+optimisations of version 3.2: the rules, why they are correct, what makes the
+search faster, and where each idea comes from. It is the place to start. The
+files in [`doc/hybrid_ideas/`](doc/hybrid_ideas) are working notes with the
+details, the measurements and the experiments that failed.
+
 ## Search options
 
 The defaults are the options that solved most formulas in our benchmarks:

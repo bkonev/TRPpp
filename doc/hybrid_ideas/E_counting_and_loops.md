@@ -153,8 +153,14 @@ its origin (resolution, loop with certificate, induction), so the refutation can
 whichever thread ends first. Only the lasso and the empty clause are answers.
 
 **What is known already.** WALK is R1 of review A and close to rlive; COUNT is k-liveness. What the
-combination adds here is Theorem 1 as the proof translation, Theorem 2, and one shared database. I have
-not searched the literature for either theorem, so no claim of novelty.
+combination adds here is Theorem 1 as the proof translation, Theorem 2, and one shared database. (Added on 26
+December 2026, after a search of the literature:) the idea behind Theorem 1 is known. Griggio, Roveri and Tonetta
+([2021](https://iris.unitn.it/bitstream/11572/311268/1/Griggio2021_Article_CertifyingProofsForSAT-basedMo.pdf), and
+FMCAD 2018) split a certificate for k-liveness into one formula for each value of the counter, and Sindoni, Griggio
+and Tonetta ([FroCoS 2025](https://es-static.fbk.eu/people/griggio/papers/frocos25.pdf)) read these in reverse order
+as the shoals of rlive, which are loops. Theorem 1 states this for the rule of temporal resolution. We know of no
+earlier statement of Theorem 2, but the search was not systematic. See
+[TRP_calculus.pdf](../calculus/TRP_calculus.pdf) for the sources of all rules.
 
 ## 7. Measurements
 
