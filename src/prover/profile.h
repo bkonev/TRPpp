@@ -47,6 +47,10 @@ namespace Profiling
         unsigned long loopSearchResolvents; // resolvents generated in loop search
         unsigned long stoppedLoopSearches = 0;  // at their limit (schedule.h)
         unsigned long literalLoops = 0;     // used; not among the loop searches
+        unsigned long candidateLoops = 0;   // used; among the successful ones
+        unsigned long partialListLoops = 0; // of these: from a stopped iteration
+        unsigned long stoppedSaturations = 0;   // at their limit (search.h)
+        unsigned long finishedSaturations = 0;  // of those, later
         // --relevant-loops (see loop_search/loopsearch.h); with "count"
         // the numbers say what "candidates" would do at that point
         bool relevantLoops = false;                 // print the counters below
@@ -172,6 +176,10 @@ namespace Profiling
         os << "Profile: successful-loop-searches " << c.successfulLoopSearches << std::endl;
         os << "Profile: stopped-loop-searches " << c.stoppedLoopSearches << std::endl;
         os << "Profile: literal-loops " << c.literalLoops << std::endl;
+        os << "Profile: candidate-loops " << c.candidateLoops << std::endl;
+        os << "Profile: partial-list-loops " << c.partialListLoops << std::endl;
+        os << "Profile: stopped-saturations " << c.stoppedSaturations << std::endl;
+        os << "Profile: finished-saturations " << c.finishedSaturations << std::endl;
         os << "Profile: loop-iterations " << c.loopIterations << std::endl;
         os << "Profile: max-loop-iterations " << c.maxLoopIterations << std::endl;
         os << "Profile: loop-clauses " << c.loopClauses << std::endl;

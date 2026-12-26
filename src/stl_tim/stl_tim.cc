@@ -227,6 +227,15 @@ namespace PropositionalProver
             Proofs::Log::current->contradiction(clause);
     }
 
+    void
+    ClauseSet::logPassive() const
+    {
+        if (!Proofs::Log::current)
+            return;
+        for (const PClause& c : get_second())
+            Proofs::Log::current->addPassive(c);
+    }
+
     std::pair<bool, bool>
     ClauseSet::saturate(const ClauseSet::Flags& f)
     {
@@ -241,14 +250,7 @@ namespace PropositionalProver
         // the resolvents of the current clause; those not deleted below
         // become clauses
         Resolvents newlist;
-        // for the inner simplification; size and signature are such that
-        // the test fails if the resolvent is deleted
-        struct InnerCandidate
-        {
-            Signature signature;
-            size_t size;
-        };
-        std::vector<InnerCandidate> innerCandidates;
+        InnerSubsumption inner;
 
         while (passive.size())
         {
@@ -357,18 +359,10 @@ namespace PropositionalProver
             }
 
             // Inner simplification: a new clause is redundant if another
-            // remaining new clause subsumes it. Each candidate pair is
-            // first filtered by size and by the signatures.
+            // remaining new clause subsumes it.
             const bool useInnerScan = (newlist.size() > 1) && (!hasEmptyClause);
-            innerCandidates.clear();
             if (useInnerScan)
-            {
-                for (size_t p = 0; p < newlist.size(); ++p)
-                {
-                    innerCandidates.push_back(InnerCandidate{
-                            signatureOf(newlist[p]), newlist[p].size()});
-                }
-            }
+                inner.start(newlist);
             // a clause was deleted that the ordinary left-hand-side check
             // would have kept
             bool relevantDeletion = false;
@@ -425,26 +419,12 @@ namespace PropositionalProver
 #endif //COLLECT_STAT
                     redundand = true;
                 }
-                else if (useInnerScan)
+                else if (useInnerScan && inner.isSubsumed(p))
                 {
-                    const InnerCandidate self = innerCandidates[p];
-                    for (size_t c = 0; c < innerCandidates.size(); ++c)
-                    {
-                        if ((innerCandidates[c].signature & ~self.signature) ||
-                                (innerCandidates[c].size > self.size) ||
-                                (c == p))
-                        {
-                            continue;
-                        }
-                        if (subsumes(newlist[c], clause))
-                        {
 #ifdef COLLECT_STAT
-                            ourStatistics.addIndividualSubsumptions(1);
+                    ourStatistics.addIndividualSubsumptions(1);
 #endif //COLLECT_STAT
-                            redundand = true;
-                            break;
-                        }
-                    }
+                    redundand = true;
                 }
 
                 if (!redundand)
@@ -464,66 +444,49 @@ namespace PropositionalProver
                                     tmpResult << std::endl;
                                 });
                     }
-                    else
+                    else if (myCurrentState)
                     {
-                        tmpResult = passive.forwardSubsumption(clause);
+                        // Loop search. The main clause set is fixed
+                        // and resolution only adds literals to
+                        // left-hand sides, so testing each new clause
+                        // once is enough.
+                        if (relevantPrune)
+                        {
+                            // The relevant left-hand-side check: a
+                            // universal clause of the main clause set
+                            // is included in the current part
+                            // together with not w and l, so the
+                            // left-hand side is false at every
+                            // relevant state. This contains the
+                            // ordinary check. A clause with an empty
+                            // current part is kept: LoopList::search
+                            // has checked that not w or l is not
+                            // subsumed.
+                            const Clause::const_iterator now =
+                                currentPartBegin(clause);
+                            bool byGoal = false;
+                            tmpResult = (now == clause.end()) ? 0
+                                : holdsOnRelevantStates(now, clause.end(),
+                                        &byGoal);
+                            if (tmpResult && byGoal)
+                            {
+                                // the universal clause found has
+                                // not w or l
+                                ++myRelevantStatistics.deleted;
+                                relevantDeletion = true;
+                            }
+                        }
+                        else
+                        {
+                            tmpResult =
+                                myCurrentState->contradictsLeftHandSide(clause);
+                        }
                         if(tmpResult)
                         {
 #ifdef COLLECT_STAT
                             ourStatistics.addForwardSubsumptions(1);
 #endif //COLLECT_STAT
                             redundand = true;
-                            TRACE(resolutionModule, {
-                                    std::cerr << "Clause ";
-                                    current->dump(std::cerr); 
-                                    std::cerr << " is subsumed by passive clause " <<
-                                        tmpResult << std::endl;
-                                    });
-                        }
-                        else if (myCurrentState)
-                        {
-                            // Loop search. The main clause set is fixed
-                            // and resolution only adds literals to
-                            // left-hand sides, so testing each new clause
-                            // once is enough.
-                            if (relevantPrune)
-                            {
-                                // The relevant left-hand-side check: a
-                                // universal clause of the main clause set
-                                // is included in the current part
-                                // together with not w and l, so the
-                                // left-hand side is false at every
-                                // relevant state. This contains the
-                                // ordinary check. A clause with an empty
-                                // current part is kept: LoopList::search
-                                // has checked that not w or l is not
-                                // subsumed.
-                                const Clause::const_iterator now =
-                                    currentPartBegin(clause);
-                                bool byGoal = false;
-                                tmpResult = (now == clause.end()) ? 0
-                                    : holdsOnRelevantStates(now, clause.end(),
-                                            &byGoal);
-                                if (tmpResult && byGoal)
-                                {
-                                    // the universal clause found has
-                                    // not w or l
-                                    ++myRelevantStatistics.deleted;
-                                    relevantDeletion = true;
-                                }
-                            }
-                            else
-                            {
-                                tmpResult =
-                                    myCurrentState->contradictsLeftHandSide(clause);
-                            }
-                            if(tmpResult)
-                            {
-#ifdef COLLECT_STAT
-                                ourStatistics.addForwardSubsumptions(1);
-#endif //COLLECT_STAT
-                                redundand = true;
-                            }
                         }
                     }
                 }
@@ -532,10 +495,7 @@ namespace PropositionalProver
                 {
                     newlist.markDeleted(p);
                     if (useInnerScan)
-                    {
-                        innerCandidates[p] = InnerCandidate{
-                            ~Signature(0), std::numeric_limits<size_t>::max()};
-                    }
+                        inner.remove(p);
                 }
             }
             if (relevantDeletion && !myRelevantScanned)

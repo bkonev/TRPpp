@@ -281,7 +281,8 @@ namespace PropositionalProver
 
         // From now on, saturate() ends early when it has generated this
         // many resolvents since this call (0: no limit); isStopped() then
-        // tells. Only for a clause set that is rolled back afterwards.
+        // tells. The clauses that are left stay passive: the next call goes
+        // on with them, unless the clause set is rolled back.
         void
         setResolventLimit(unsigned long limit)
         {
@@ -292,6 +293,23 @@ namespace PropositionalProver
 
         bool
         isStopped() const { return myStopped; }
+
+        // the resolvents since then
+        unsigned long
+        getLimitedResolvents() const { return myLimitedResolvents; }
+
+        // this limit instead, if it is less
+        void
+        lowerResolventLimit(unsigned long limit)
+        {
+            if (myResolventLimit == 0 || limit < myResolventLimit)
+                myResolventLimit = limit;
+        }
+        // For a proof, after a saturation was stopped: the clauses that are
+        // left are known to the SAT solvers already
+        void
+        logPassive() const;
+
         // dump kept information
         std::ostream& dump(std::ostream& os) const;
 

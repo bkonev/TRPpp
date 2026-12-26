@@ -85,6 +85,11 @@ enum class LoopSearchMethod { bfs, frames };
 // inside the loop-mode saturation)
 enum class RelevantLoops { off, count, candidates, lhs };
 
+// Loops made of some candidates of a breadth-first search (CandidateLoops):
+// off; first (used as soon as there is one); on (the search first goes on
+// for a while, since a later iteration may give a greater loop)
+enum class CandidateLoopsUse { off, first, on };
+
 // Seconds that stand for no limit. (Not infinity: the build uses
 // -ffast-math, which does not support it.)
 constexpr double noTimeLimit = 1e9;
@@ -189,6 +194,11 @@ public:
     getCountingBudget() const { return myCountingBudget; }
     unsigned long
     getCountingMaxRounds() const { return myCountingMaxRounds; }
+    // --loop-walk: the counting rule takes turns with a search for loops
+    bool
+    isLoopWalk() const { return myLoopWalk; }
+    bool
+    isLoopWalkOnly() const { return myLoopWalkOnly; }
     const std::string&
     getCountingCertificate() const { return myCountingCertificate; }
     // where to write the proof or model; "" for nowhere
@@ -217,16 +227,41 @@ public:
     bool
     isEarlyLoops() const { return myEarlyLoops; }
 
+    // --candidate-loops: after every iteration of a breadth-first loop
+    // search, look for a loop among its candidates; needs CaDiCaL
+    CandidateLoopsUse
+    getCandidateLoops() const { return myCandidateLoops; }
+
     // --shorten: derived clauses are made shorter with a SAT solver
     // (Shortening); needs CaDiCaL
     bool
     isShorten() const { return myShorten; }
+
+    // --shorten-steps: with it, step clauses that stay step clauses are made
+    // shorter, too, after so many resolvents of one saturation; 0: never
+    unsigned long
+    getShortenSteps() const { return myShortenSteps; }
+
+    // --shorten-candidates: also the candidates of the breadth-first loop
+    // search, after every iteration (CandidateLoops)
+    bool
+    isShortenCandidates() const { return myShortenCandidates; }
+
+    // --partial-lists: a search stopped at its limit looks for a loop among
+    // the candidates of the unfinished iteration (LoopList)
+    bool
+    isPartialLists() const { return myPartialLists; }
 
     // --loop-limit: breadth-first searches are stopped after this many
     // resolvents, and run again with more when no goal gives anything new
     // (LoopSchedule); 0 means no limit
     unsigned long
     getLoopLimit() const { return myLoopLimit; }
+
+    // --saturation-limit: a saturation after a loop is stopped after this
+    // many resolvents, at first; 0: never (see Prover::saturateWithin)
+    unsigned long
+    getSaturationLimit() const { return mySaturationLimit; }
 
     // relevant states per call of the frame search before it gives the
     // goal to breadth-first search for the round; 0 means no limit
@@ -328,7 +363,12 @@ private:
     myCountingBudget = 10;
 
     unsigned long
-    myCountingMaxRounds = 8;
+    myCountingMaxRounds = 1000;
+
+    bool
+    myLoopWalk = true;
+    bool
+    myLoopWalkOnly = false;
 
     std::string
     myCountingCertificate;
@@ -350,11 +390,25 @@ private:
     bool
     myEarlyLoops;
 
+    CandidateLoopsUse
+    myCandidateLoops;
+
     bool
     myShorten;
 
     unsigned long
+    myShortenSteps;
+
+    bool
+    myShortenCandidates;
+    bool
+    myPartialLists;
+
+    unsigned long
     myLoopLimit;
+
+    unsigned long
+    mySaturationLimit;
 
     unsigned int
     myTimeLimit;

@@ -26,6 +26,7 @@
 /* ********************************************************** */
 /**************************************************************/
 #include "infer.h"
+#include <algorithm>
 #include "attribute.h"
 #include "config.h"
 #include "modules.h"
@@ -34,6 +35,168 @@
 
 namespace PropositionalProver
 {
+    ////////////////////////////////////////////////////////////////////
+    //
+    //                      INNER SUBSUMPTION                         //
+    //
+    // /////////////////////////////////////////////////////////////////
+    void
+    InnerSubsumption::start(const Resolvents& resolvents)
+    {
+        myResolvents = &resolvents;
+        myRemoved.assign(resolvents.size(), false);
+        myCandidates.clear();
+        myTrie.clear();
+        unsigned char most = 0;
+        for (std::size_t i = 0; i < resolvents.size() && most < 2; ++i)
+            most = std::max(most, resolvents.getParts(i));
+        for (std::size_t i = 0; i < resolvents.size(); ++i)
+        {
+            if (resolvents.isMerged(i) || resolvents.getParts(i) < most)
+            {
+                const LiteralRange clause = resolvents[i];
+                myCandidates.push_back(Candidate{signatureOf(clause),
+                        static_cast<std::uint32_t>(clause.size()),
+                        static_cast<std::uint32_t>(i)});
+            }
+        }
+        if (myCandidates.size() > few)
+            makeTrie();
+    }
+
+    void
+    InnerSubsumption::makeTrie()
+    {
+        // the ranks
+        for (const std::uint32_t key : myKeys)
+            myRanks[key] = 0;
+        myKeys.clear();
+        for (const Candidate& c : myCandidates)
+        {
+            for (const Literal& literal : (*myResolvents)[c.resolvent])
+            {
+                const std::uint32_t key = literal.getKey();
+                if (key >= myRanks.size())
+                    myRanks.resize(2 * key + 1, 0);
+                if (myRanks[key]++ == 0)
+                    myKeys.push_back(key);
+            }
+        }
+        std::sort(myKeys.begin(), myKeys.end(), [this](std::uint32_t a, std::uint32_t b)
+                { return std::make_pair(myRanks[a], a) < std::make_pair(myRanks[b], b); });
+        for (std::size_t r = 0; r < myKeys.size(); ++r)
+            myRanks[myKeys[r]] = static_cast<std::uint32_t>(r + 1);
+        myMarks.assign(myKeys.size() + 1, 0);
+
+        // the paths, in lexicographic order
+        myPaths.clear();
+        myPathOf.clear();
+        myOrder.clear();
+        for (const Candidate& c : myCandidates)
+        {
+            const std::size_t begin = myPaths.size();
+            for (const Literal& literal : (*myResolvents)[c.resolvent])
+                myPaths.push_back(myRanks[literal.getKey()]);
+            std::sort(myPaths.begin() + begin, myPaths.end());
+            // (now and at the next moment)
+            myPaths.erase(std::unique(myPaths.begin() + begin, myPaths.end()), myPaths.end());
+            myOrder.push_back(static_cast<std::uint32_t>(myPathOf.size()));
+            myPathOf.push_back(std::make_pair(static_cast<std::uint32_t>(begin),
+                        static_cast<std::uint32_t>(myPaths.size())));
+        }
+        const std::uint32_t* const paths = myPaths.data();
+        std::sort(myOrder.begin(), myOrder.end(), [this, paths](std::uint32_t a, std::uint32_t b)
+                {
+                    return std::lexicographical_compare(
+                            paths + myPathOf[a].first, paths + myPathOf[a].second,
+                            paths + myPathOf[b].first, paths + myPathOf[b].second);
+                });
+
+        // the nodes
+        mySorted.clear();
+        myOpen.clear();     // the nodes of the last path
+        for (const std::uint32_t o : myOrder)
+        {
+            const std::uint32_t* p = paths + myPathOf[o].first;
+            const std::uint32_t* const end = paths + myPathOf[o].second;
+            std::size_t depth = 0;
+            while (depth < myOpen.size() && p != end && myTrie[myOpen[depth]].literal == *p)
+            {
+                ++depth;
+                ++p;
+            }
+            while (myOpen.size() > depth)
+            {
+                myTrie[myOpen.back()].skip = static_cast<std::uint32_t>(myTrie.size());
+                myOpen.pop_back();
+            }
+            const std::uint32_t place = static_cast<std::uint32_t>(mySorted.size());
+            for ( ; p != end; ++p)
+            {
+                myOpen.push_back(static_cast<std::uint32_t>(myTrie.size()));
+                myTrie.push_back(Node{*p, 0, place, place});
+            }
+            mySorted.push_back(myCandidates[o]);
+            myTrie[myOpen.back()].end = place + 1;
+        }
+        for (const std::uint32_t node : myOpen)
+            myTrie[node].skip = static_cast<std::uint32_t>(myTrie.size());
+        myCandidates.swap(mySorted);
+    }
+
+    inline bool
+    InnerSubsumption::subsumes(const Candidate& c, std::size_t i, const LiteralRange& clause,
+            Signature signature) const
+    {
+        return !(c.signature & ~signature)
+            && c.size <= clause.size()
+            && c.resolvent != i
+            && !myRemoved[c.resolvent]
+            && PropositionalProver::subsumes((*myResolvents)[c.resolvent], clause);
+    }
+
+    bool
+    InnerSubsumption::isSubsumed(std::size_t i)
+    {
+        const LiteralRange clause = (*myResolvents)[i];
+        const Signature signature = signatureOf(clause);
+        if (myTrie.empty())
+        {
+            for (const Candidate& c : myCandidates)
+            {
+                if (subsumes(c, i, clause, signature))
+                    return true;
+            }
+            return false;
+        }
+        const auto mark = [this, &clause](char value)
+        {
+            for (const Literal& literal : clause)
+            {
+                const std::uint32_t key = literal.getKey();
+                if (key < myRanks.size())
+                    myMarks[myRanks[key]] = value;
+            }
+            myMarks[0] = 0;
+        };
+        mark(1);
+        bool result = false;
+        for (std::size_t n = 0; n < myTrie.size() && !result; )
+        {
+            const Node& node = myTrie[n];
+            if (!myMarks[node.literal])
+            {
+                n = node.skip;
+                continue;
+            }
+            for (std::uint32_t c = node.begin; c != node.end && !result; ++c)
+                result = subsumes(myCandidates[c], i, clause, signature);
+            ++n;
+        }
+        mark(0);
+        return result;
+    }
+
     ////////////////////////////////////////////////////////////////////
     //
     //                         SUBSUMPTION                            //

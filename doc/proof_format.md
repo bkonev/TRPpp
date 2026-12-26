@@ -47,7 +47,7 @@ A fact has one of the kinds I, U, S, E, and its clause is written
 
     I lits 0        U lits 0        S lits 0 lits 0        E lits 0 lit 0
 
-The invariant of the format: the propositions introduced by `w` and `k` have
+The invariant of the format: the propositions introduced by `w`, `d` and `k` have
 a fixed meaning, each defined from the propositions of the problem and those
 introduced before it. So every model of the problem has exactly one expansion
 with these meanings, and every fact outside blocks is true in it. If one of
@@ -58,7 +58,7 @@ them is the empty clause, the problem has no model.
     i <id> <clause>
 
 The clause is a clause of the problem (the same kind, the same sets of
-literals, by name). A declared proposition that is not introduced by `w` or `k`
+literals, by name). A declared proposition that is not introduced by `w`, `d` or `k`
 is a proposition of the problem, whether or not it occurs there.
 
 ### Waiting literals
@@ -80,6 +80,20 @@ and no others. (First: if D and l are false in s_i, then l holds later, so w
 holds. Second: if w holds in s_i, then l holds in s_(i+1) or first later, and
 then w holds in s_(i+1). Third: by definition. Fourth: when w holds, l holds
 later, and then w is false.)
+
+### Names for conjunctions
+
+    d <p> lits 0
+
+introduces the proposition number p > 0 for the literals l_1, ..., l_k (k >= 0,
+a set, as always). The proposition must be new (as for `w`). Its meaning: p
+holds in a state exactly when all of l_1, ..., l_k hold there. This allows the
+facts
+
+    a <id> U <-p, l_i> 0          for each i
+    a <id> U <p, -l_1, ..., -l_k> 0
+
+and no others.
 
 ### Counter
 

@@ -29,6 +29,7 @@
 #define __LOOPSEARCH_H__
 
 #include "prover/profile.h"
+#include <algorithm>
 #include <vector>
 #include <utility>
 #include <iostream>
@@ -46,6 +47,39 @@
 namespace TemporalProver
 {
     using namespace TRIMs;
+
+    // Looks for a loop among the candidates of one iteration, see
+    // CandidateLoops
+    template<typename ClauseSet>
+    class LoopFinder
+    {
+    public:
+        // closed: every candidate holds at all these states that have a
+        // successor, so the search can end without a loop
+        enum class Answer {none, some, all, closed};
+
+        virtual ~LoopFinder() = default;
+
+        // Replaces candidates by parts of them such that together they
+        // still describe the same states with the waiting literal of l and
+        // without l. candidates are those that an iteration has derived from
+        // hypotheses. Returns true if any is different now
+        virtual bool
+        shorten(std::vector<typename ClauseSet::UClause>& candidates,
+                const std::vector<typename ClauseSet::UClause>& hypotheses,
+                const typename ClauseSet::Literal& l) = 0;
+
+        // The greatest set of candidates that is a loop at the states with
+        // the waiting literal of l and without l; candidates is then this
+        // set. none if there is no such set, if its conclusions hold
+        // already, or if it is not worth the effort. resolvents: how many
+        // this search has generated. With decide, all is not missed, and the
+        // answer may be closed
+        virtual Answer
+        find(std::vector<typename ClauseSet::UClause>& candidates,
+                const typename ClauseSet::Literal& l, unsigned long resolvents,
+                bool decide) = 0;
+    };
 
     // this class implements loop search. 
     // When created, the object grabs into internal data structures
@@ -178,6 +212,25 @@ namespace TemporalProver
             return myStopped;
         }
 
+        // Before search(): after every iteration, ask finder (or none) for a
+        // loop among the candidates. If it is not all of them, the search goes on
+        // for wait more resolvents, or for as many as it has made so far if
+        // that is more, since the complete loop gives more conclusions
+        // partialLists: also when an iteration is stopped at the limit, for
+        // the candidates that it has given so far
+        void
+        setFinder(LoopFinder<ClauseSet>* finder, unsigned long wait, bool partialLists)
+        {
+            myFinder = finder;
+            myWait = wait;
+            myUsesPartialLists = partialLists;
+        }
+
+        // The loop is one that the finder has given: a loop at the relevant
+        // states only, and not in the log for the proof yet
+        bool
+        isFromFinder() const { return myFromFinder; }
+
         // true, if loop was found (thus, it is possible to check later)
         bool 
         loopFound() const
@@ -230,6 +283,42 @@ namespace TemporalProver
         bool myLoopFound;
         bool myStopped = false;
         TRPPPOptions myOptions;
+        LoopFinder<ClauseSet>* myFinder = 0;
+        unsigned long myWait = 0;
+        // The finder has shortened a candidate of this search. Then the
+        // clauses of two lists for the same states may differ, so the finder
+        // decides when the search ends, and the log has no derivation of
+        // the candidates
+        bool myShortened = false;
+        // the last loop that the finder has given in this search
+        _Base mySomeCandidates;
+        bool myFromFinder = false;
+
+        // ends the search with this loop of the finder
+        bool
+        useLoop(_Base& loop)
+        {
+            _Base::swap(loop);
+            myFromFinder = true;
+            return true;
+        }
+
+        // --partial-lists
+        bool myUsesPartialLists = false;
+
+        // An iteration has been stopped at the limit and gave these
+        // candidates. They are not all, but each describes states whose
+        // successors all lack the goal and falsify a hypothesis, and any
+        // set of clauses may be a loop. So the finder looks for one among
+        // them, and then among the candidates of up to two short iterations
+        // that start from them. If there is none, the search is stopped as
+        // it would be without this
+        bool
+        searchPartialList(_Base& candidates);
+
+        // to the clause set: the step clause next(clause or the goal)
+        void
+        addHypothesis(const typename ClauseSet::UClause& clause);
 
         // deactivated
         // static Loops ourLoops;
@@ -329,24 +418,25 @@ namespace TemporalProver
             typename _Base::const_iterator iend = this->internal_end();
 
             // adding myLiteral to each clause from the list clauseList,
+            // making the result a step clause and putting it into the
+            // clause set
             for (typename _Base::const_iterator i = this->internal_begin();
                     i != iend;
                     i++)
             {
                 SignalHandling::processPending();
-                LiteralList literalList(i->begin(), i->end());
-                literalList.push_back(myLiteral);
-                // making the result a step clause and putting it into the
-                // clause set
-                typename ClauseSet::SClause tmpClause =
-                    ClauseSet::make_sclause(emptyLiteralList, literalList,
-                            Provenance(Provenance::loopCandidate, i->getId()));
-                myClauseSet.push_back(tmpClause);
+                addHypothesis(*i);
             }
             // recall: mode is loopSearch
             if (myClauseSet.saturate(myOptions).first)
             {
                 myClauseSet.rollback();
+                if (myShortened)
+                {
+                    // the loop "true" at the relevant states
+                    _Base loop(1, ClauseSet::make_uclause(emptyLiteralList));
+                    return useLoop(loop);
+                }
                 // empty loop
                 this->clear(); 
                 logLoop();
@@ -355,7 +445,14 @@ namespace TemporalProver
 
             if (myClauseSet.isStopped())
             {
+                _Base candidates;
+                if (mySomeCandidates.empty() && myFinder && myUsesPartialLists)
+                    candidates = _Base(myClauseSet.getLoopCandidate());
                 myClauseSet.rollback();
+                if (!mySomeCandidates.empty())
+                    return useLoop(mySomeCandidates);
+                if (searchPartialList(candidates))
+                    return true;
                 myStopped = true;
                 return false;
             }
@@ -394,7 +491,7 @@ namespace TemporalProver
             // be constant iterators. 
             typename _Base::const_iterator newClauseListBegin = newClauseList.begin();
             typename _Base::const_iterator newClauseListEnd = newClauseList.end();
-            if (ClauseSet::subsumesOrEqual(newClauseListBegin,
+            if (!myShortened && ClauseSet::subsumesOrEqual(newClauseListBegin,
                         newClauseListEnd, this->internal_begin(), this->internal_end()))
             {
                 // although this is not needed (any of the lists form 
@@ -409,6 +506,31 @@ namespace TemporalProver
                 logLoop();
                 return true;
             }
+            if (myFinder)
+            {
+                typedef typename LoopFinder<ClauseSet>::Answer Answer;
+                if (myFinder->shorten(newClauseList, *this, myLiteral))
+                {
+                    myShortened = true;
+                }
+                _Base loop(newClauseList);
+                const unsigned long resolvents = myClauseSet.getLimitedResolvents();
+                const Answer answer = myFinder->find(loop, myLiteral, resolvents,
+                        myShortened);
+                if (answer == Answer::all || (answer == Answer::some && myWait == 0))
+                    return useLoop(loop);
+                if (answer == Answer::closed)
+                {
+                    this->clear();
+                    return false;
+                }
+                if (answer == Answer::some)
+                {
+                    if (mySomeCandidates.empty())
+                        myClauseSet.lowerResolventLimit(resolvents + std::max(myWait, resolvents));
+                    mySomeCandidates.swap(loop);
+                }
+            }
             // else 
             // copying newClauseList into *this
             this->clear();
@@ -419,6 +541,69 @@ namespace TemporalProver
             }
         }
         
+    }
+
+    template<typename ClauseSet>
+    void
+    LoopList<ClauseSet>::addHypothesis(const typename ClauseSet::UClause& clause)
+    {
+        typename ClauseSet::LiteralList literals(clause.begin(), clause.end());
+        literals.push_back(myLiteral);
+        myClauseSet.push_back(ClauseSet::make_sclause(typename ClauseSet::LiteralList(),
+                    literals, Provenance(Provenance::loopCandidate, clause.getId())));
+    }
+
+    template<typename ClauseSet>
+    bool
+    LoopList<ClauseSet>::searchPartialList(_Base& candidates)
+    {
+        const bool relevantOnly = myOptions.getRelevantLoops() != RelevantLoops::off
+            && myOptions.getRelevantLoops() != RelevantLoops::count;
+        const unsigned long used = myClauseSet.getLimitedResolvents();
+        // the list that the candidates come from
+        _Base hypotheses(internal_begin(), internal_end());
+        for (int more = 2; ; --more)
+        {
+            if (relevantOnly)
+                relevantCandidates(candidates, true);
+            if (candidates.empty())
+                return false;
+            myFinder->shorten(candidates, hypotheses, myLiteral);
+            _Base loop(candidates);
+            typedef typename LoopFinder<ClauseSet>::Answer Answer;
+            const Answer answer = myFinder->find(loop, myLiteral, used, false);
+            if (answer == Answer::all || answer == Answer::some)
+            {
+                ++Profiling::counters().partialListLoops;
+                return useLoop(loop);
+            }
+            if (more == 0)
+                return false;
+            // another iteration, from this list. It may be stopped, too
+            myClauseSet.setResolventLimit(std::max(used / 4, 1000ul));
+            myClauseSet.startRecording();
+            if (Proofs::Log::current)
+                Proofs::Log::current->startIteration();
+            myClauseSet.removeRelevantDead();
+            for (const typename ClauseSet::UClause& c : candidates)
+            {
+                SignalHandling::processPending();
+                addHypothesis(c);
+            }
+            if (myClauseSet.saturate(myOptions).first)
+            {
+                // No state has a successor where the goal or every
+                // hypothesis holds, so none has one with the goal: the
+                // loop "true"
+                myClauseSet.rollback();
+                loop.assign(1, ClauseSet::make_uclause(typename ClauseSet::LiteralList()));
+                ++Profiling::counters().partialListLoops;
+                return useLoop(loop);
+            }
+            hypotheses.swap(candidates);
+            candidates = _Base(myClauseSet.getLoopCandidate());
+            myClauseSet.rollback();
+        }
     }
 
     template<typename ClauseSet> 

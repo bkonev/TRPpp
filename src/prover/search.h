@@ -28,11 +28,13 @@
 #ifndef __SEARCH_H__
 #define __SEARCH_H__
 
+#include <functional>
 #include <iostream>
 #include <memory>
 #include "trim/trim.h"
 #include "temporal_resolution/temporalrule.h"
 #include "temporal_resolution/classicalrule.h"
+#include "loop_search/candidateloops.h"
 #include "loop_search/framesearch.h"
 #include "loop_search/literalloops.h"
 #include "loop_search/shortening.h"
@@ -46,11 +48,13 @@
 #include "modules.h"
 #include "interrupthandler.h"
 #include "proof/log.h"
+#include "proof/model.h"
 #include "proof/writer.h"
 #include <algorithm>
 #include <chrono>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <set>
 #include <utility>
@@ -102,6 +106,11 @@ namespace TemporalProver
                         || myLiteralLoops->getStatistics().impossible))
             {
                 myLiteralLoops->outputStatistics(os);
+            }
+            if (myCandidateLoops && (myCandidateLoops->getStatistics().found
+                        || myCandidateLoops->getStatistics().shortened))
+            {
+                myCandidateLoops->outputStatistics(os);
             }
             if (myShortening && myShortening->getStatistics().shortened)
             {
@@ -157,6 +166,14 @@ namespace TemporalProver
 #endif
         }
 
+        // To be called before search: what to do, in another thread, when a
+        // search next to the prover finds a model. It has to find out
+        // whether somebody else has answered; if not, it reports and
+        // ends the program. how: a line for the user
+        typedef std::function<void(const Proofs::Model& model, const std::string& how)> ModelFound;
+        void
+        setModelFound(const ModelFound& modelFound) { myModelFound = modelFound; }
+
         // prints the profiling counters (--profile)
         void
         outputProfile(std::ostream& os) const
@@ -187,6 +204,7 @@ namespace TemporalProver
         // private data structures: 
         // statistics
         TemporalStatistics myStatistics;
+        ModelFound myModelFound;
         // set of clauses
         ClauseSet myClauseSet;
         // The clauses for loop search, made from version
@@ -200,6 +218,8 @@ namespace TemporalProver
         std::unique_ptr<FrameSearch<ClauseSet>> myFrameSearch;
         // --literal-loops: the solver, kept for the whole search
         std::unique_ptr<LiteralLoops<ClauseSet>> myLiteralLoops;
+        // --candidate-loops: the solver, kept for the whole search
+        std::unique_ptr<CandidateLoops<ClauseSet>> myCandidateLoops;
         // --shorten: the solver, kept for the whole search
         std::unique_ptr<Shortening<ClauseSet>> myShortening;
 
@@ -243,13 +263,73 @@ namespace TemporalProver
             if (myShortening)
             {
                 myShortening->sync(myClauseSet);
+                myShortening->startSaturation(resolventsSoFar());
                 return myClauseSet.saturate(options, myShortening.get());
             }
 #endif
             return myClauseSet.saturate(options);
         }
 
+        // --saturation-limit. A saturation of the main clause set makes the
+        // loop searches complete, but most of what it derives after a loop
+        // is needed neither for the next loop nor for the contradiction. So
+        // it is stopped after some resolvents, and the loop searches go on
+        // with the active clauses. These are consequences of the clause set,
+        // so a loop found is a loop. When a round finds none, the saturation
+        // is finished; if it activates a clause, another round follows.
+        // So before the answer "Satisfiable" the clause set is saturated,
+        // and all searches of the last round had the same active clauses.
+        unsigned long mySaturationLimit = 0;    // 0: none
+        bool mySaturationPending = false;
+
+        // the same, but stopped after so many resolvents (0: no limit)
+        std::pair<bool, bool>
+        saturateWithin(unsigned long limit, const TRPPPOptions& options)
+        {
+            myClauseSet.setResolventLimit(limit);
+            const std::pair<bool, bool> result = saturate(options);
+            mySaturationPending = myClauseSet.isStopped();
+            // It stops after resolvents only, so an active clause is new
+            Assert(!mySaturationPending || result.second,
+                    "a saturation was stopped before anything new");
+            myClauseSet.setResolventLimit(0);
+            if (mySaturationPending)
+            {
+                ++Profiling::counters().stoppedSaturations;
+                myClauseSet.logPassive();
+            }
+            return result;
+        }
+
+        // The saturations before the first loop search have a larger limit
+        std::pair<bool, bool>
+        saturateFirst(const TRPPPOptions& options)
+        {
+            return saturateWithin(20 * mySaturationLimit, options);
+        }
+
+        // After a loop. The limit grows by a quarter whenever it is reached
+        std::pair<bool, bool>
+        saturateAfterLoop(const TRPPPOptions& options)
+        {
+            const std::pair<bool, bool> result = saturateWithin(mySaturationLimit, options);
+            if (mySaturationPending)
+                mySaturationLimit += mySaturationLimit / 4;
+            return result;
+        }
+
 #ifdef TRP_HAVE_CADICAL
+        // the counting rule's walk has found a model
+        void
+        answerWithModel(const CountingRule<ClauseSet>& rule) const
+        {
+            const Proofs::Model& model = rule.getModel();
+            if (myModelFound)
+                myModelFound(model, "Loop walk: model of length "
+                        + std::to_string(model.states.size())
+                        + ", loop from state " + std::to_string(model.loop));
+        }
+
         // the counting rule has succeeded: the empty clause
         void
         concludeFromCounting(const CountingRule<ClauseSet>& rule)
@@ -298,6 +378,16 @@ namespace TemporalProver
             Proofs::Log::current->frameLoopFound(Proofs::toLit(l), members);
         }
 
+        // for logLoop: the loop is one in the states with the waiting literal
+        // of l and without l only
+        static std::vector<typename ClauseSet::Literal>
+        outsideRelevantStates(const typename ClauseSet::Literal& l)
+        {
+            typename ClauseSet::Literal notW = TemporalRule::waitingLiteral(l);
+            notW.negate();
+            return {notW, l};
+        }
+
 #ifdef TRP_HAVE_CADICAL
         // The clauses of a loop for l made of single literals (LiteralLoops),
         // if there is one with a new conclusion
@@ -317,10 +407,7 @@ namespace TemporalProver
             if (!loop.empty())
             {
                 ++Profiling::counters().literalLoops;
-                // it is a loop in the states with w and without l
-                typename ClauseSet::Literal notW = w;
-                notW.negate();
-                logLoop(l, loop, myLiteralLoops->getMembers(), {notW, l});
+                logLoop(l, loop, myLiteralLoops->getMembers(), outsideRelevantStates(l));
             }
             return loop;
         }
@@ -353,12 +440,13 @@ namespace TemporalProver
                 if (!impossible.empty())
                 {
                     const clauseid_t note = Provenance::addNote("false in every state");
-                    std::vector<std::vector<Proofs::Lit>> logged;
+                    std::vector<Proofs::RawClause> logged;
                     std::vector<typename ClauseSet::UClause> clauses;
                     for (typename ClauseSet::Literal p : impossible)
                     {
                         p.negate();
-                        logged.push_back(std::vector<Proofs::Lit>(1, Proofs::toLit(p)));
+                        logged.push_back(Proofs::RawClause());
+                        logged.back().now.push_back(Proofs::toLit(p));
                     }
                     if (Proofs::Log::current)
                         Proofs::Log::current->consequences(note, logged);
@@ -416,6 +504,7 @@ namespace TemporalProver
     {
         // first, trying to solve by pure step resolution
         ClauseSet::setMode(ClauseSet::normal);
+        mySaturationLimit = options.getSaturationLimit();
 #ifdef TRP_HAVE_CADICAL
         const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
         // The counting rule before the first saturation works on the input
@@ -429,7 +518,8 @@ namespace TemporalProver
             // copy of the input, so if it succeeds, the input is
             // unsatisfiable whatever the search has done meanwhile. The
             // first to finish answers.
-            myCountingThread.reset(new CountingThread<ClauseSet>(myClauseSet));
+            myCountingThread.reset(new CountingThread<ClauseSet>(myClauseSet,
+                        options.isLoopWalk(), options.isLoopWalkOnly()));
             const bool quiet = options.isQuiet();
             const bool profile = options.isProfile();
             const std::string proofFile = options.getProofFile();
@@ -457,11 +547,16 @@ namespace TemporalProver
                     std::_Exit(std::max(status, Proofs::report("Proof", "steps", proofFile, quiet, [&rule, &proofFile]() {
                                 return Proofs::writeCounting(*Proofs::Log::current, rule.getProof(), proofFile);
                             })));
+                },
+                [this](const CountingRule<ClauseSet>& rule)
+                {
+                    answerWithModel(rule);
                 });
         }
         if (options.isCountingEarly())
         {
             myCountingEarly.reset(new CountingRule<ClauseSet>());
+            myCountingEarly->setWalk(options.isLoopWalk(), options.isLoopWalkOnly());
             myCountingEarly->prepare(myClauseSet,
                     std::vector<typename CountingRule<ClauseSet>::Waiting>(), true);
         }
@@ -511,14 +606,21 @@ namespace TemporalProver
                         options.getCountingMaxRounds(), options.getCountingCertificate()))
             {
                 concludeFromCounting(*myCountingEarly);
-                std::pair<bool, bool> early = saturate(options);
+                std::pair<bool, bool> early = saturateFirst(options);
                 if (early.first)
                     return true;
             }
+            // (with -r the saturated clause set is wanted)
+            else if (myCountingEarly->hasModel() && !options.isShowResult())
+                answerWithModel(*myCountingEarly);
         }
         if (options.isShorten())
         {
-            myShortening.reset(new Shortening<ClauseSet>());
+            myShortening.reset(new Shortening<ClauseSet>(options.getShortenSteps()));
+        }
+        if (options.getCandidateLoops() != CandidateLoopsUse::off)
+        {
+            myCandidateLoops.reset(new CandidateLoops<ClauseSet>(options.isShortenCandidates()));
         }
         if (options.isLiteralLoops())
         {
@@ -535,7 +637,7 @@ namespace TemporalProver
         }
 #endif
         Profiling::startPhase(Profiling::initialSaturation);
-        std::pair<bool, bool> result = saturate(options); // saturate
+        std::pair<bool, bool> result = saturateFirst(options); // saturate
                                                                // with step
                                                                // rules
         Profiling::endPhase();
@@ -576,7 +678,7 @@ namespace TemporalProver
                                 });
         // again, saturate with step rules
         Profiling::startPhase(Profiling::initialSaturation);
-        result = saturate(options);
+        result = saturateFirst(options);
         Profiling::endPhase();
         if (result.first)
                 return true; // should not work, but who knows..
@@ -640,7 +742,7 @@ namespace TemporalProver
                 {
                     for (const typename ClauseSet::UClause& c : invariants)
                         myClauseSet.push_back(c);
-                    result = saturate(options);
+                    result = saturateFirst(options);
                 }
                 Profiling::endPhase();
                 if (result.first)
@@ -664,7 +766,7 @@ namespace TemporalProver
                         options.getCountingMaxRounds(), options.getCountingCertificate()))
             {
                 concludeFromCounting(*myCounting);
-                result = saturate(options);
+                result = saturateFirst(options);
                 if (result.first)
                     return true;
             }
@@ -864,6 +966,13 @@ namespace TemporalProver
                     {
                         continue;
                     }
+                    if (mySaturationPending)
+                    {
+                        // That a search without a limit ends has been proved
+                        // for saturated clause sets only
+                        if (limit == 0 || limit == std::numeric_limits<unsigned long>::max())
+                            limit = 1000000;
+                    }
                     Profiling::startLoopSearch();
                     if (myStoppedVersion != myClauseSet.getVersion())
                     {
@@ -875,7 +984,25 @@ namespace TemporalProver
                     {
                         loopListOwner.reset(new LoopList(getLoopSearchClauseSet(), i->getEventuality(), options));
                     }
+#ifdef TRP_HAVE_CADICAL
+                    if (myCandidateLoops)
+                    {
+                        myCandidateLoops->sync(myClauseSet);
+                        myCandidateLoops->setResolvents(resolventsBefore);
+                        const bool wait = options.getCandidateLoops() != CandidateLoopsUse::first;
+                        loopListOwner->setFinder(myCandidateLoops.get(), wait ? 20000 : 0,
+                                options.isPartialLists());
+                    }
+#endif
                     loopExists = loopListOwner->search(limit);
+                    if (loopExists && loopListOwner->isFromFinder())
+                    {
+                        ++Profiling::counters().candidateLoops;
+                        logLoop(i->getEventuality(), std::vector<typename ClauseSet::UClause>(
+                                    loopListOwner->begin(), loopListOwner->end()),
+                                std::vector<std::vector<typename ClauseSet::Literal>>(),
+                                outsideRelevantStates(i->getEventuality()));
+                    }
                     Profiling::endLoopSearch(loopExists,
                             loopExists ? loopListOwner->end() - loopListOwner->begin() : 0,
                             resolventsSoFar() - resolventsBefore);
@@ -948,7 +1075,7 @@ TRACE(tempresModule, {
                     ClauseSet::setMode(ClauseSet::normal);
                     // checking whether it gives a proof or is really new..
                     Profiling::startPhase(Profiling::loopSaturation);
-                    result = saturate(options); // saturate with step rules
+                    result = saturateAfterLoop(options); // saturate with step rules
                     Profiling::endPhase();
 TRACE(tempresModule, {
 								std::cerr << "after saturation by step rules" << std::endl;
@@ -1017,6 +1144,17 @@ TRACE(tempresModule, {
                         }
                     }
                 }
+            }
+            if (!somethingNew && mySaturationPending)
+            {
+                ++Profiling::counters().finishedSaturations;
+                ClauseSet::setMode(ClauseSet::normal);
+                Profiling::startPhase(Profiling::loopSaturation);
+                const std::pair<bool, bool> rest = saturateWithin(0, options);
+                Profiling::endPhase();
+                if (rest.first)
+                    return true;
+                somethingNew = rest.second;
             }
             if (!mySchedule.endRound(somethingNew))
             {

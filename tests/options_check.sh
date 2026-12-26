@@ -25,8 +25,9 @@ cadical=yes
 for bad in "--relevant-loops=candidates --loop-conclusion=pair" \
            "--loop-search=frames --loop-conclusion=dfk" \
            "--literal-loops=nonsense" "--literal-loops --loop-conclusion=pair" \
-           "--early-loops=nonsense" "--early-loops --literal-loops=off" "--shorten=nonsense" "--loop-limit=-1" "--loop-limit=nonsense" \
-           "--induction-aug=nonsense" "--induction-candidates=nonsense" "--counting=nonsense" "--relevant-loops=nonsense" "--ordering=nonsense" "extra-file"; do
+           "--early-loops=nonsense" "--early-loops --literal-loops=off" "--candidate-loops=nonsense" "--candidate-loops --loop-conclusion=pair" \
+           "--shorten=nonsense" "--shorten-steps=-1" "--shorten-candidates=nonsense" "--shorten-candidates --candidate-loops=off" "--partial-lists=nonsense" "--partial-lists --candidate-loops=off" "--loop-limit=-1" "--loop-limit=nonsense" "--saturation-limit=-1" "--saturation-limit=nonsense" \
+           "--induction-aug=nonsense" "--induction-candidates=nonsense" "--counting=nonsense" "--counting-max-rounds=0" "--loop-walk=nonsense" "--relevant-loops=nonsense" "--ordering=nonsense" "extra-file"; do
     check "refusal status ($bad)" 1 "$(status $bad tests/loop_search5.in)"
     check "refusal prints no answer ($bad)" "" "$(first $bad tests/loop_search5.in)"
 done
@@ -37,7 +38,7 @@ check "pair without the filter" Unsatisfiable \
 
 # the filter and the skipped search have an effect (--shorten would leave
 # them less to do)
-R="--no-lasso --counting=off --literal-loops=off --shorten=off --profile --relevant-loops=candidates"
+R="--no-lasso --counting=off --literal-loops=off --candidate-loops=off --shorten=off --profile --relevant-loops=candidates"
 check "candidates dropped" yes \
     "$(positive "$(count relevant-dropped $R tests/regression_waiting_name_2.in)")"
 check "search skipped" yes \
@@ -45,7 +46,7 @@ check "search skipped" yes \
 
 # a limited loop search is stopped and goes on later; so an easy loop for
 # another eventuality can come first
-R="--no-lasso --counting=off --literal-loops=off --shorten=off --profile"
+R="--no-lasso --counting=off --literal-loops=off --candidate-loops=off --shorten=off --profile"
 check "no loop search is stopped without a limit" 0 "$(count stopped-loop-searches $R --loop-limit=0 tests/loop_limit.in)"
 check "loop searches are stopped at the limit" yes \
     "$(positive "$(count stopped-loop-searches $R --loop-limit=200 tests/loop_limit.in)")"
@@ -56,10 +57,25 @@ done
 all=$(count total-resolvents $R --loop-limit=0 tests/loop_limit.in)
 limited=$(count total-resolvents $R --loop-limit=200 tests/loop_limit.in)
 check "easy loops come before hard ones" yes "$([[ $((2 * limited)) -lt $all ]] && echo yes || echo "no ($limited, $all)")"
+# a saturation after a loop is stopped and finished later
+check "no saturation is stopped without a limit" 0 "$(count stopped-saturations $R --saturation-limit=0 tests/very_tough.in)"
+check "saturations are stopped at the limit" yes \
+    "$(positive "$(count stopped-saturations $R --saturation-limit=1 tests/very_tough.in)")"
+check "they are finished before the answer Satisfiable" "Satisfiable yes" \
+    "$(first $R --saturation-limit=1 tests/anatoli.in) $(positive "$(count finished-saturations $R --saturation-limit=1 tests/anatoli.in)")"
+for f in loop_search4 loop_search5 frank3 very_tough loop_limit anatoli regression_wrong_sat_1 \
+         regression_wrong_sat_2 regression_waiting_name_2 unique Clare_tlalphar2b; do
+    f=tests/$f.in
+    answer=$(first $R --saturation-limit=0 $f)
+    for with in 1 "7 --loop-limit=5" "1 --loop-limit=0 --relevant-loops=off" "3 --FSR --loop-conclusion=both"; do
+        check "answer with --saturation-limit=$with ($f)" "$answer" "$(first $R --saturation-limit=$with $f)"
+    done
+done
 # What the limits cost at most (Theorem 2 of doc/hybrid_ideas/F_literal_loops.md),
 # where most goals are soon done and the first one, which gives the
 # refutation, takes c = 2048 resolvents. A search for x(i)a0 takes as many
 # as the length of the chain i.
+R="$R --saturation-limit=0"
 costly=$(mktemp)
 python3 - > "$costly" <<'PY'
 h, c = 4, 2048
@@ -149,9 +165,9 @@ if [[ -x "$SNF" ]]; then
     rmdir "$dir"
 fi
 
-ALL="-s RR --relevant-loops=candidates --ordering=product --loop-limit=20000"
+ALL="-s RR --relevant-loops=candidates --ordering=product --loop-limit=20000 --saturation-limit=1000"
 if [[ $cadical == yes ]]; then
-    ALL="$ALL --induction-candidates=on --induction-aug=pending --literal-loops=on --early-loops=on --shorten=on"
+    ALL="$ALL --induction-candidates=on --induction-aug=pending --literal-loops=on --early-loops=on --candidate-loops=on --shorten=on --shorten-steps=200000 --shorten-candidates=on --partial-lists=on"
     check "pending-or-done concluded" yes \
         "$(positive "$(count "pending-or-done concluded" --no-lasso --counting=off --early-loops=off --induction-candidates=off --induction-aug=pending tests/loop_search5.in)")"
     check "literals concluded" yes \
@@ -193,6 +209,65 @@ if [[ $cadical == yes ]]; then
                 "$(first $R $with --shorten=off tests/$f.in)" "$(first $R $with tests/$f.in)"
         done
     done
+    # here the first loop is made of some of the candidates of an iteration;
+    # by default the search goes on and finds one of all of them
+    f=tests/loop_search4.in
+    check "loops made of candidates" "2 1" \
+        "$(count "Loops made of candidates:" $R $f) $("$BIN" $R $f | sed -n 's/^Loops made of candidates.*(\([0-9]*\) of all.*/\1/p')"
+    check "they save resolvents" "65 79 89" \
+        "$(count total-resolvents $R --candidate-loops=first $f) $(count total-resolvents $R $f) $(count total-resolvents $R --candidate-loops=off $f)"
+    check "--candidate-loops=off" 0 "$(count candidate-loops $R --candidate-loops=off $f)"
+    check "--candidate-loops without a value is on" \
+        "$(plain --candidate-loops=on $f)" "$(plain --candidate-loops $f)"
+    check "no loops made of candidates with --loop-conclusion=dfk" 0 \
+        "$(count candidate-loops $R --loop-conclusion=dfk $f)"
+    # shorter step clauses, from the start
+    check "step clauses are made shorter" yes \
+        "$(positive "$("$BIN" $R --shorten-steps=1 tests/frank3.in | sed -n 's/^Shortened.*, \([0-9]*\) to step clauses.*/\1/p')")"
+    check "--shorten-steps=0" "" \
+        "$("$BIN" $R --shorten-steps=0 tests/very_tough.in | sed -n 's/^Shortened.*, \([0-9]*\) to step clauses.*/\1/p')"
+    # shorter candidates (few of the small inputs need more than one
+    # iteration)
+    f=tests/unique.in
+    check "candidates are made shorter" yes \
+        "$(positive "$("$BIN" $R $f | sed -n 's/.*candidates made shorter \([0-9]*\) of.*/\1/p')")"
+    check "--shorten-candidates=off" "" \
+        "$("$BIN" $R --shorten-candidates=off $f | sed -n 's/.*candidates made shorter \([0-9]*\) of.*/\1/p')"
+    check "--shorten-candidates without a value is on" \
+        "$(plain $R --shorten=on --candidate-loops=on --shorten-candidates=on $f)" \
+        "$(plain $R --shorten=on --candidate-loops=on --shorten-candidates $f)"
+    for f in unique unique-orig Clare_tlalphar2b regression_wrong_sat_1 regression_wrong_sat_2 regression_waiting_name_2 loop_search5; do
+        for with in "" --loop-conclusion=both "--relevant-loops=lhs" "--loop-limit=5"; do
+            check "shorter candidates do not change the answer ($f $with)" \
+                "$(first $R $with --shorten-candidates=off tests/$f.in)" "$(first $R $with --shorten-candidates tests/$f.in)"
+        done
+    done
+    # candidates of an iteration that was stopped
+    with="--literal-loops=off --loop-limit=20"
+    f=tests/very_tough.in
+    check "loops in partial lists" yes "$(positive "$(count partial-list-loops $R $with $f)")"
+    check "--partial-lists=off" 0 "$(count partial-list-loops $R $with --partial-lists=off $f)"
+    check "--partial-lists without a value is on" \
+        "$(plain $R $with --partial-lists=on $f)" "$(plain $R $with --partial-lists $f)"
+    check "no partial lists without --candidate-loops" 0 \
+        "$(count partial-list-loops $R $with --candidate-loops=off $f)"
+    check "nor without a limit" 0 "$(count partial-list-loops $R --literal-loops=off --loop-limit=0 $f)"
+    for f in loop_search4 frank3 very_tough loop_limit loop_search5 anatoli unique Clare_tlalphar2b; do
+        for with in "--loop-limit=1" "--loop-limit=5 --FSR" "--loop-limit=5 --literal-loops=off --loop-conclusion=both" "--loop-limit=20 --early-loops=off --relevant-loops=lhs"; do
+            check "partial lists do not change the answer ($f $with)" \
+                "$(first $R $with --partial-lists=off tests/$f.in)" "$(first $R $with --partial-lists tests/$f.in)"
+        done
+    done
+    for f in loop_search4 frank3 very_tough loop_limit loop_search5 anatoli regression_relevant_skip; do
+        for with in "" --FSR --loop-conclusion=both "--early-loops=off --relevant-loops=lhs" "--loop-limit=5 --literal-loops=off"; do
+            check "loops made of candidates do not change the answer ($f $with)" \
+                "$(first $R $with --candidate-loops=off tests/$f.in)" "$(first $R $with tests/$f.in)"
+            check "nor do the first ones ($f $with)" \
+                "$(first $R $with --candidate-loops=off tests/$f.in)" "$(first $R $with --candidate-loops=first tests/$f.in)"
+            check "nor do shorter step clauses ($f $with)" \
+                "$(first $R $with --shorten-steps=0 tests/$f.in)" "$(first $R $with --shorten-steps=1 tests/$f.in)"
+        done
+    done
     R="$R --induction-candidates=off --induction-aug=off"
     check "a loop in the waiting states only" "1 0" \
         "$(count literal-loops $R --early-loops=off tests/waiting_loop.in) $(count " loop-searches" $R --early-loops=off tests/waiting_loop.in)"
@@ -219,9 +294,26 @@ if [[ $cadical == yes ]]; then
         check "--counting=$when, satisfiable" Satisfiable \
             "$(first --no-lasso --counting=$when tests/anatoli.in)"
     done
+    # the loop walk, on its own: it always has an answer
+    W="--no-lasso --counting=early --loop-walk=only"
+    walk() { "$BIN" $W "$1" | sed -nE 's/^Loop walk: (model|loops) [1o].*/\1/p; s/^Loop walk: (loops) [2-9].*/\1/p'; }
+    for f in loop_search5 frank3 very_tough loop_limit counting_invariant regression_wrong_sat_1 regression_wrong_sat_2; do
+        check "the loop walk refutes $f" "Unsatisfiable loops" "$(first $W tests/$f.in) $(walk tests/$f.in)"
+    done
+    for f in anatoli loop_search4 Clare_tlalphar2b frank262 strange; do
+        check "the loop walk finds a model of $f" "Satisfiable model" "$(first $W tests/$f.in) $(walk tests/$f.in)"
+    done
+    check "no loop walk with --loop-walk=off" 0 \
+        "$("$BIN" --no-lasso --counting=early --loop-walk=off tests/loop_search5.in | grep -c '^Loop walk')"
+    check "no loop walk with --counting-certificate" 0 \
+        "$("$BIN" --no-lasso --counting=early --counting-certificate=/dev/null tests/loop_search5.in 2>/dev/null | grep -c '^Loop walk')"
+    check "no loop walk with --counting=late" 0 \
+        "$("$BIN" --no-lasso --counting=late tests/loop_search5.in | grep -c '^Loop walk')"
+    check "a model of the loop walk does not cut off -r" yes \
+        "$("$BIN" -r $W tests/anatoli.in | grep -q '^At the end' && echo yes || echo no)"
     # in a thread: with the old search options, the prover itself does not
     # finish on counting_thread.in (O2formula10 of the ATVA 2011 set)
-    THREAD="--no-lasso -s DFS --induction-candidates=off --induction-aug=off --relevant-loops=off --ordering=input --loop-limit=0 --literal-loops=off --shorten=off --counting=thread"
+    THREAD="--no-lasso -s DFS --induction-candidates=off --induction-aug=off --relevant-loops=off --ordering=input --loop-limit=0 --saturation-limit=0 --literal-loops=off --candidate-loops=off --shorten=off --counting=thread"
     check "--counting=thread answers" Unsatisfiable \
         "$(first $THREAD --time-limit 60 tests/counting_thread.in)"
     check "--counting without a value is the thread" yes \
@@ -308,7 +400,11 @@ else
     check "counting refused without CaDiCaL" 1 "$(status --counting tests/loop_search5.in)"
     check "literal loops refused without CaDiCaL" 1 "$(status --literal-loops tests/loop_search5.in)"
     check "early loops refused without CaDiCaL" 1 "$(status --early-loops tests/loop_search5.in)"
+    check "loops made of candidates refused without CaDiCaL" 1 "$(status --candidate-loops tests/loop_search5.in)"
+    check "--candidate-loops=off without CaDiCaL" Satisfiable "$(first --candidate-loops=off tests/loop_search4.in)"
     check "--shorten refused without CaDiCaL" 1 "$(status --shorten tests/loop_search5.in)"
+    check "--shorten-candidates refused without CaDiCaL" 1 "$(status --shorten-candidates tests/loop_search5.in)"
+    check "--partial-lists refused without CaDiCaL" 1 "$(status --partial-lists tests/loop_search5.in)"
     check "--shorten=off without CaDiCaL" Unsatisfiable "$(first --shorten=off tests/shorten.in)"
     check "no literal loops without CaDiCaL" "Unsatisfiable 0" \
         "$(first --literal-loops=off tests/literal_loop.in) $(count literal-loops --profile tests/literal_loop.in)"
@@ -320,7 +416,7 @@ fi
 for test in tests/regression_waiting_name_2.in tests/loop_search2.in tests/very_tough.in; do
     check "the defaults are $ALL ($test)" "$(plain $ALL $test)" "$(plain $test)"
 done
-OLD="-s DFS --induction-candidates=off --induction-aug=off --relevant-loops=off --ordering=input --loop-limit=0 --literal-loops=off --shorten=off"
+OLD="-s DFS --induction-candidates=off --induction-aug=off --relevant-loops=off --ordering=input --loop-limit=0 --saturation-limit=0 --literal-loops=off --candidate-loops=off --shorten=off"
 check "the defaults are not $OLD" no \
     "$([[ "$(plain $OLD tests/very_tough.in)" == "$(plain tests/very_tough.in)" ]] && echo yes || echo no)"
 for other in "--loop-conclusion=pair" "--loop-conclusion=dfk" "--loop-conclusion=both" \

@@ -30,6 +30,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 #include "literal.h"
 #include "literallist.h"
@@ -98,6 +99,8 @@ namespace PropositionalProver
             std::size_t end;
             clauseid_t first;  // the parents
             clauseid_t second;
+            bool merged;       // a literal occurs in both parents
+            unsigned char parts;    // of the first parent
             bool deleted;
         };
         std::vector<Literal> myLiterals; // used up to myEnd
@@ -111,8 +114,8 @@ namespace PropositionalProver
             myResolvents.clear();
         }
 
-        // Adds the resolvent of c and d, if there is one (see
-        // resolveMaximals)
+        // Adds the resolvent of c, an active clause, and d, the given one, if
+        // there is one (see resolveMaximals)
         bool
         add(const Clause& c, const Clause& d)
         {
@@ -128,7 +131,8 @@ namespace PropositionalProver
             const std::size_t begin = myEnd;
             myEnd = end - myLiterals.data();
             myResolvents.push_back(Resolvent{begin, myEnd,
-                    c.getId(), d.getId(), false});
+                    c.getId(), d.getId(), myEnd - begin + 2 < c.size() + d.size(),
+                    partsOf(c), false});
             return true;
         }
 
@@ -152,6 +156,22 @@ namespace PropositionalProver
                     myLiterals.data() + myResolvents[i].end);
         }
 
+        bool
+        isMerged(std::size_t i) const { return myResolvents[i].merged; }
+
+        // 2 for a clause with step_next and step_now literals, 1 for one
+        // with step_next literals only, 0 for one with none
+        static unsigned char
+        partsOf(const Clause& c)
+        {
+            return c.getLeadingLiteral().getAttribute().getType() != Attribute::step_next ? 0
+                : (c.end() - 1)->getAttribute().getType() == Attribute::step_next ? 1 : 2;
+        }
+
+        // of the active parent of the resolvent
+        unsigned char
+        getParts(std::size_t i) const { return myResolvents[i].parts; }
+
         void
         markDeleted(std::size_t i) { myResolvents[i].deleted = true; }
 
@@ -166,6 +186,78 @@ namespace PropositionalProver
                     Provenance(Provenance::resolvent, myResolvents[i].first,
                         myResolvents[i].second));
         }
+    };
+
+    // Which of the resolvents of one clause does another of them subsume?
+    // There can be thousands, so they are not compared pair by pair.
+    //
+    // Let c' and c'' be the resolvents of c with d' and d''. If c' subsumes
+    // c'', every literal of d' (but the one resolved upon) is in c or in d''.
+    // Neither of d' and d'' subsumes the other, since they are active: so d'
+    // has a literal that is in c. That is, only a resolvent in which two
+    // literals have become one can subsume another one.
+    //
+    // An exception: backward subsumption leaves alone a step clause if the
+    // new clause is universal, and one with step_now literals also if the
+    // new clause has step_next literals only. So c' can subsume c'' also if
+    // d'' has a greater number of parts (see partsOf) than d'.
+    //
+    // If there are many of these, they are put in a trie, the rarest literal
+    // of each first.
+    class InnerSubsumption
+    {
+    public:
+        // The resolvents are now these, none of them deleted or empty
+        void
+        start(const Resolvents& resolvents);
+
+        // Does another one that has not been removed subsume the i-th?
+        bool
+        isSubsumed(std::size_t i);
+
+        void
+        remove(std::size_t i) { myRemoved[i] = true; }
+    private:
+        // one that can subsume others
+        struct Candidate
+        {
+            Signature signature;
+            std::uint32_t size;
+            std::uint32_t resolvent;
+        };
+        // The nodes are in the order of a depth-first walk. If a clause does
+        // not have the literal, the walk goes on at skip
+        struct Node
+        {
+            std::uint32_t literal;      // its rank
+            std::uint32_t skip;
+            std::uint32_t begin, end;   // of the candidates that end here
+        };
+        // up to so many are compared one by one
+        static const std::size_t few = 256;
+
+        void
+        makeTrie();
+
+        bool
+        subsumes(const Candidate& c, std::size_t i, const LiteralRange& clause,
+                Signature signature) const;
+
+        const Resolvents* myResolvents = nullptr;
+        std::vector<bool> myRemoved;
+        std::vector<Candidate> myCandidates;
+        std::vector<Node> myTrie;       // empty: no trie
+        // for each key of a literal: the number of candidates with it, and
+        // then its rank, from the rarest; 0 for keys not in use
+        std::vector<std::uint32_t> myRanks;
+        std::vector<std::uint32_t> myKeys;      // in use, by rank from 1
+        std::vector<char> myMarks;              // by rank: in the clause?
+        // for makeTrie
+        std::vector<std::uint32_t> myPaths;
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> myPathOf;
+        std::vector<std::uint32_t> myOrder;
+        std::vector<Candidate> mySorted;
+        std::vector<std::uint32_t> myOpen;
     };
 
     // Does resolving d with c on their maximal literals give d without its

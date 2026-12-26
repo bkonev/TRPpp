@@ -60,7 +60,8 @@ namespace PropositionalProver
     }
 
     SubsumptionIndex::Node::Node(const Node& node)
-    : children(node.children), data(node.data), runSize(node.runSize),
+    : children(node.children), data(node.data),
+      steps(node.steps ? new Node(*node.steps) : 0), runSize(node.runSize),
       storedRun(node.storedRun)
     {
         for (Child& child : children)
@@ -75,6 +76,7 @@ namespace PropositionalProver
         {
             delete child.node;
         }
+        delete steps;
     }
 
     std::vector<SubsumptionIndex::Child>::iterator
@@ -85,31 +87,63 @@ namespace PropositionalProver
     }
 
     void
-    SubsumptionIndex::Node::split(std::size_t size)
+    SubsumptionIndex::Node::storeRun()
     {
-        const LiteralRange oldRun = run();
-        const LiteralRange rest(oldRun.begin() + size, oldRun.end());
-        Child child{new Node, signatureOf(rest), 0,
-            rest.getLeadingLiteral().getKey(), 0};
+        if(storedRun.size() != runSize)
+        {
+            const LiteralRange literals = run();
+            storedRun.assign(literals.begin(), literals.end());
+        }
+    }
+
+    void
+    SubsumptionIndex::Node::summarize(Child& child) const
+    {
         for (const Entry& entry : data)
         {
             child.next |= entry.next;
+            child.commonNext &= entry.next;
             child.types |= typeBit(entry.type);
         }
         for (const Child& below : children)
         {
-            child.paths |= below.paths;
             child.next |= below.next;
+            child.commonNext &= below.commonNext;
             child.types |= below.types;
         }
+        if(steps)
+        {
+            steps->summarize(child);
+        }
+    }
+
+    void
+    SubsumptionIndex::Node::split(std::size_t size)
+    {
+        const bool stored = (storedRun.size() == runSize);
+        const LiteralRange oldRun = run();
+        const LiteralRange rest(oldRun.begin() + size, oldRun.end());
+        const Signature signature = signatureOf(rest);
+        Child child{new Node, signature, 0, 0, ~Signature(0),
+            rest.getLeadingLiteral().getKey(), 0};
+        summarize(child);
+        // (a path that ends at this node ends with the rest)
+        Signature common = (data.empty() && !steps) ? ~Signature(0) : 0;
+        for (const Child& below : children)
+        {
+            child.paths |= below.paths;
+            common &= below.common;
+        }
+        child.common = signature | common;
         std::vector<Literal> newRun(oldRun.begin(), oldRun.begin() + size);
         child.node->runSize = rest.size() - 1;
-        if(!children.empty())
+        if(stored)
         {
             child.node->storedRun.assign(rest.begin() + 1, rest.end());
         }
         child.node->data.swap(data);
         child.node->children.swap(children);
+        std::swap(child.node->steps, steps);
         runSize = size;
         storedRun.swap(newRun);
         children.push_back(child);
@@ -174,19 +208,14 @@ namespace PropositionalProver
             myEmptyClauses.push_back(entry);
             return;
         }
-        // the signatures of the path from every literal on
-        mySuffixes.resize(end - begin);
-        Signature suffix = 0;
-        for (std::size_t i = end - begin; i-- > 0; )
-        {
-            suffix |= signatureOf(begin[i]);
-            mySuffixes[i] = suffix;
-        }
+        setSuffixes(begin, end);
+        const Signature path = mySuffixes[0];
 
         const std::uint32_t rootKey = begin->getKey();
         while (myRoot.size() <= rootKey)
         {
-            myRoot.push_back(Child{0, 0, 0, static_cast<std::uint32_t>(myRoot.size()), 0});
+            myRoot.push_back(Child{0, 0, 0, ~Signature(0), ~Signature(0),
+                    static_cast<std::uint32_t>(myRoot.size()), 0});
         }
         myRootBlocks.resize((myRoot.size() + 63) / 64);
         Child& rootChild = myRoot[rootKey];
@@ -195,25 +224,53 @@ namespace PropositionalProver
             rootChild.node = new Node;
         }
         RootBlock& block = myRootBlocks[rootKey / 64];
-        for (Signature rest = suffix & ~rootChild.paths; rest; rest &= rest - 1)
+        for (Signature rest = path & ~rootChild.paths; rest; rest &= rest - 1)
         {
             block.having[std::countr_zero(rest)] |= std::uint64_t(1) << (rootKey % 64);
         }
-        rootChild.paths |= suffix;
+        rootChild.paths |= path;
         rootChild.next |= next;
+        rootChild.common &= path;
+        rootChild.commonNext &= next;
         rootChild.types |= typeBit(type);
 
-        Node* node = rootChild.node;
-        for (Clause::const_iterator i = begin + 1; ; ++i)
+        mySuffixes.erase(mySuffixes.begin());
+        insert(rootChild.node, begin + 1, end, entry, false);
+    }
+
+    void
+    SubsumptionIndex::setSuffixes(Clause::const_iterator startPosition,
+            const Clause::const_iterator endPosition)
+    {
+        mySuffixes.resize(endPosition - startPosition);
+        Signature suffix = 0;
+        for (std::size_t i = mySuffixes.size(); i-- > 0; )
+        {
+            suffix |= signatureOf(startPosition[i]);
+            mySuffixes[i] = suffix;
+        }
+    }
+
+    void
+    SubsumptionIndex::insert(Node* node, const Clause::const_iterator startPosition,
+            const Clause::const_iterator endPosition, const Entry& entry,
+            bool storeRuns)
+    {
+        for (Clause::const_iterator i = startPosition; ; ++i)
         {
             if(node->empty())
             {
-                node->runSize = end - i;
+                node->runSize = endPosition - i;
+                node->storedRun.clear();
+                if(storeRuns)
+                {
+                    node->storedRun.assign(i, endPosition);
+                }
                 break;
             }
             const LiteralRange run = node->run();
             LiteralRange::const_iterator j = run.begin();
-            while ((i != end) && (j != run.end()) && (i->getKey() == j->getKey()))
+            while ((i != endPosition) && (j != run.end()) && (i->getKey() == j->getKey()))
             {
                 ++i;
                 ++j;
@@ -222,31 +279,57 @@ namespace PropositionalProver
             {
                 node->split(j - run.begin());
             }
-            if(i == end)
+            if(i == endPosition)
             {
                 break;
             }
-            if(node->children.empty())
-            {
-                node->storedRun.assign(run.begin(), run.end());
-            }
-            const Signature path = mySuffixes[i - begin];
+            node->storeRun();
+            const Signature path = mySuffixes[i - startPosition];
             const std::uint32_t key = i->getKey();
             std::vector<Child>::iterator child = node->find(key);
             if((child == node->children.end()) || (child->key != key))
             {
                 child = node->children.insert(child, Child{new Node, path,
-                        next, key, typeBit(type)});
+                        entry.next, path, entry.next, key, typeBit(entry.type)});
             }
             else
             {
                 child->paths |= path;
-                child->next |= next;
-                child->types |= typeBit(type);
+                child->next |= entry.next;
+                child->common &= path;
+                child->commonNext &= entry.next;
+                child->types |= typeBit(entry.type);
             }
             node = child->node;
         }
+
+        const auto insertStep = [this, node](const Entry& step)
+        {
+            const Clause::const_iterator end = nextEnd(*step.clause);
+            setSuffixes(step.clause->begin(), end);
+            insert(node->steps, step.clause->begin(), end, step, true);
+        };
+        if(node->steps && (entry.type == Attribute::step_next))
+        {
+            insertStep(entry);
+            return;
+        }
         node->data.push_back(entry);
+        if((node->data.size() > maxSteps) && !storeRuns)
+        {
+            // from now on, a trie of the step_next parts
+            const std::vector<Entry>::iterator steps = std::stable_partition(
+                    node->data.begin(), node->data.end(),
+                    [](const Entry& e) { return e.type != Attribute::step_next; });
+            if(steps == node->data.end())
+            {
+                return;
+            }
+            node->storeRun();
+            node->steps = new Node;
+            std::for_each(steps, node->data.end(), insertStep);
+            node->data.erase(steps, node->data.end());
+        }
     }
 
     std::vector<SubsumptionIndex::Child>::iterator
@@ -266,6 +349,8 @@ namespace PropositionalProver
         if(child.node->empty())
         {
             child.paths = 0;
+            child.common = ~Signature(0);
+            child.commonNext = ~Signature(0);
             child.next = 0;
             child.types = 0;
             for (std::uint64_t& having : myRootBlocks[child.key / 64].having)
@@ -321,7 +406,18 @@ namespace PropositionalProver
         startPosition += node.runSize;
         if(startPosition == endPosition)
         {
-            return erase(node.data, pclause);
+            if(!node.steps || !isStep(pclause))
+            {
+                return erase(node.data, pclause);
+            }
+            const std::size_t position = remove(pclause->begin(), nextEnd(*pclause),
+                    *node.steps, pclause);
+            if(node.steps->empty())
+            {
+                delete node.steps;
+                node.steps = 0;
+            }
+            return position;
         }
         const std::vector<Child>::iterator child = node.find(startPosition->getKey());
         Assert((child != node.children.end()) && (child->key == startPosition->getKey()),
@@ -337,12 +433,23 @@ namespace PropositionalProver
     {
         // (only used for clauses with a leading literal, see Active)
         Clause::const_iterator i = indexedBegin(pclause);
-        Node* node = myRoot[i->getKey()].node;
-        for (++i; (i += node->runSize) != pclause->end(); ++i)
+        Node* node = findNode(i + 1, pclause->end(), myRoot[i->getKey()].node);
+        if(node->steps && isStep(pclause))
         {
-            node = node->find(i->getKey())->node;
+            node = findNode(pclause->begin(), nextEnd(*pclause), node->steps);
         }
         find(node->data, pclause)->position = static_cast<std::uint32_t>(position);
+    }
+
+    SubsumptionIndex::Node*
+    SubsumptionIndex::findNode(Clause::const_iterator startPosition,
+            const Clause::const_iterator endPosition, Node* node)
+    {
+        for ( ; (startPosition += node->runSize) != endPosition; ++startPosition)
+        {
+            node = node->find(startPosition->getKey())->node;
+        }
+        return node;
     }
 
     // Returns true if looking up each of the remaining literals among
@@ -360,7 +467,7 @@ namespace PropositionalProver
     clauseid_t
     SubsumptionIndex::forwardWalk(Clause::const_iterator startPosition,
             const Clause::const_iterator endPosition,
-            const Node& node, const Test& test)
+            const Node& node, const Available& available, const Test& test)
     {
         if(node.runSize)
         {
@@ -379,9 +486,9 @@ namespace PropositionalProver
                 ++startPosition;
             }
         }
-        if(!node.data.empty())
+        if(!node.data.empty() || node.steps)
         {
-            const clauseid_t tmpResult = test(node.data);
+            const clauseid_t tmpResult = test(node);
             if(tmpResult)
             {
                 return tmpResult;
@@ -403,10 +510,10 @@ namespace PropositionalProver
                 child = std::lower_bound(first, child, key,
                         [](const Child& c, std::uint32_t k) { return c.key < k; });
                 if((child != node.children.data() + node.children.size())
-                        && (child->key == key))
+                        && (child->key == key) && available.allows(*child))
                 {
                     const clauseid_t tmpResult = forwardWalk(
-                            startPosition+1, endPosition, *child->node, test);
+                            startPosition+1, endPosition, *child->node, available, test);
                     if(tmpResult)
                     {
                         return tmpResult;
@@ -428,10 +535,10 @@ namespace PropositionalProver
                 }
                 key = startPosition->getKey();
             }
-            if(child->key == key)
+            if((child->key == key) && available.allows(*child))
             {
                 const clauseid_t tmpResult = forwardWalk(
-                        startPosition+1, endPosition, *child->node, test);
+                        startPosition+1, endPosition, *child->node, available, test);
                 if(tmpResult)
                 {
                     return tmpResult;
@@ -444,16 +551,25 @@ namespace PropositionalProver
     template<typename Test>
     clauseid_t
     SubsumptionIndex::forwardWalk(Clause::const_iterator startPosition,
-            const Clause::const_iterator endPosition, const Test& test) const
+            const Clause::const_iterator endPosition, const Signature next,
+            const std::uint32_t types, const Test& test) const
     {
-        clauseid_t result = myEmptyClauses.empty() ? 0 : test(myEmptyClauses);
+        const Available available{
+            signatureOf(LiteralRange(startPosition, endPosition)), next, types};
+        clauseid_t result = 0;
+        if(!myEmptyClauses.empty())
+        {
+            Node empty;
+            empty.data = myEmptyClauses;
+            result = test(empty);
+        }
         for ( ; !result && (startPosition != endPosition); ++startPosition)
         {
             const std::uint32_t key = startPosition->getKey();
-            if((key < myRoot.size()) && myRoot[key].types)
+            if((key < myRoot.size()) && available.allows(myRoot[key]))
             {
                 result = forwardWalk(startPosition + 1, endPosition,
-                        *myRoot[key].node, test);
+                        *myRoot[key].node, available, test);
             }
         }
         return result;
@@ -479,12 +595,12 @@ namespace PropositionalProver
             // initial clause can be subsumed either by universal or by
             // initial clause; universal clause by universal clause
             // only; step_now clause by step_now clause only
-            const ForwardQuery query = { clause, 0, typesEqualTo(attribute)
+            const ForwardQuery query = { clause, begin, 0, typesEqualTo(attribute)
                 | ((attribute.getType() == Attribute::initial)
                         ? typesEqualTo(universal_attr) : 0), 0 };
-            return forwardWalk(begin, end,
-                    [&query](const std::vector<Entry>& data)
-                    { return forwardTestData(data, query); });
+            return forwardWalk(begin, end, 0, query.types,
+                    [&query](const Node& node)
+                    { return forwardTestData(node.data, query); });
         }
         // step_next clause can be subsumed by universal clauses (one
         // of its parts is) or step_next clauses, and, in loop
@@ -497,15 +613,16 @@ namespace PropositionalProver
         // universal_attr.)
         const Clause::const_iterator i = nextEnd(clause);
         const std::uint32_t universal = typesEqualTo(universal_attr);
-        const ForwardQuery query = { clause,
+        const ForwardQuery query = { clause, i,
             signatureOf(LiteralRange(begin, i)), universal,
             (typeBit(Attribute::step_next) | typeBit(Attribute::step_now)) & ~universal };
-        const auto test = [&query](const std::vector<Entry>& data)
+        const auto test = [&query](const Node& node)
         {
-            return forwardTestData(data, query);
+            return forwardTestNode(node, query);
         };
-        const clauseid_t tmpRes = forwardWalk(begin, i, test);
-        return tmpRes ? tmpRes : forwardWalk(i, end, test);
+        const std::uint32_t types = query.types | query.typesToTest;
+        const clauseid_t tmpRes = forwardWalk(begin, i, query.next, types, test);
+        return tmpRes ? tmpRes : forwardWalk(i, end, query.next, types, test);
     }
 
     clauseid_t
@@ -532,9 +649,9 @@ namespace PropositionalProver
         // one of its parts only and does not count here.
         // Types are compared directly: equality of attributes depends on
         // the operation mode.
-        const auto test = [found](const std::vector<Entry>& data) -> clauseid_t
+        const auto test = [found](const Node& node) -> clauseid_t
         {
-            for (const Entry& entry : data)
+            for (const Entry& entry : node.data)
             {
                 if((entry.type == Attribute::universal) ||
                         (entry.type == Attribute::step_now))
@@ -548,7 +665,8 @@ namespace PropositionalProver
             }
             return 0;
         };
-        return forwardWalk(startPosition, endPosition, test);
+        return forwardWalk(startPosition, endPosition, 0,
+                typeBit(Attribute::universal) | typeBit(Attribute::step_now), test);
     }
 
     const SubsumptionIndex::BackwardSubsumptionList&
@@ -581,10 +699,10 @@ namespace PropositionalProver
         {
             types |= typeBit(Attribute::step_next);
         }
-        const BackwardQuery query = { pclause, pclause->end(),
-            (type == Attribute::step_next)
-                ? signatureOf(LiteralRange(pclause->begin(), nextEnd(*pclause))) : 0,
-            types };
+        const Clause::const_iterator next = (type == Attribute::step_next)
+            ? nextEnd(*pclause) : pclause->begin();
+        const BackwardQuery query = { pclause, pclause->end(), next,
+            signatureOf(LiteralRange(pclause->begin(), next)), types };
         const Signature needed = signatureOf(LiteralRange(begin, query.end));
 
         // As below for the other nodes, but with the help of myRootBlocks:
@@ -652,6 +770,18 @@ namespace PropositionalProver
             if(!node.data.empty())
             {
                 backwardTestData(node.data, query);
+            }
+            if(node.steps && (query.types & typeBit(Attribute::step_next)))
+            {
+                // the same with the step_next parts
+                const BackwardQuery nextQuery = { query.clause, query.nextEnd,
+                    query.nextEnd, query.next, query.types };
+                backwardSubsumes(query.clause->begin(), query.next, *node.steps, nextQuery);
+                if(node.steps->empty())
+                {
+                    delete node.steps;
+                    node.steps = 0;
+                }
             }
             for(std::vector<Child>::iterator i = node.children.begin();
                     i != node.children.end(); )
@@ -726,6 +856,19 @@ namespace PropositionalProver
         return 0;
     }
 
+    clauseid_t
+    SubsumptionIndex::forwardTestNode(const Node& node, const ForwardQuery& query)
+    {
+        const clauseid_t result = forwardTestData(node.data, query);
+        if(result || !node.steps)
+        {
+            return result;
+        }
+        const Available available{query.next, query.next, query.typesToTest};
+        return forwardWalk(query.clause.begin(), query.nextEnd, *node.steps, available,
+                [&query](const Node& below) { return forwardTestData(below.data, query); });
+    }
+
     void
     SubsumptionIndex::backwardTestData(std::vector<Entry>& data,
             const BackwardQuery& query) 
@@ -795,6 +938,11 @@ namespace PropositionalProver
             }
         }
         os << std::endl;
+        if (steps)
+        {
+            os << std::string(alignment, ' ') << "step_next parts: ";
+            steps->dump(os, alignment + 1);
+        }
 
         for (const Child& child : children)
         {

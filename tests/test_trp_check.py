@@ -383,6 +383,13 @@ class Second:
                 self.wait[p] = l
                 self.allowed |= {("S", frozenset([-p]), frozenset([l, p])), ("E", frozenset([-p]), frozenset([l])),
                                  ("E", frozenset(), frozenset([-p]))}
+            elif word == "d":
+                need(w)
+                first = w.pop(0)
+                lits = self.lits(w)
+                need(not w)
+                w = [first]
+                self.allowed |= conjunction_facts(self.new_prop(w), lits)
             elif word == "k":
                 self.counter(w)
             elif word == "a":
@@ -483,6 +490,10 @@ class Second:
             need(not w)
 
 
+def conjunction_facts(p, lits):
+    return {cl("U", [-p, l]) for l in lits} | {cl("U", [p] + [-l for l in lits])}
+
+
 def counter_facts(rounds, q, cs):
     """The list of the format, word by word."""
     r = [cl("U", [q] + [-e for _, _, e, _ in rounds]), cl("E", [], [cs[-1]])]
@@ -499,9 +510,11 @@ def counter_facts(rounds, q, cs):
 
 # ------------------------------------------------------ facts in real models
 def expand(states, back, line):
-    """Adds the values of the propositions of a line w or k to a lasso of dicts."""
+    """Adds the values of the propositions of a line w, d or k to a lasso of dicts."""
     w = [int(x) for x in line.split()[1:]]
     val = lambda s, l: s[abs(l)] == (l > 0)
+    if line.startswith("d"):
+        return [dict(s, **{}) | {w[0]: all(val(s, l) for l in w[1:-1])} for s in states], back
     if line.startswith("w"):
         p, l = w
         k = len(states)
@@ -559,7 +572,7 @@ def false_fact(lines, model, names):
         w = t.split()
         if not w:
             continue
-        if w[0] in "wk":
+        if w[0] in "wkd":
             states, back = expand(states, back, t)
         if w[0] in "ln":
             inside = True
@@ -591,7 +604,7 @@ class Prover:
     successor and those from which an eventuality is out of reach are removed,
     each by a clause that is derived with the rules of the format."""
 
-    def __init__(self, clauses, n, rng, counter=0, induction=False):
+    def __init__(self, clauses, n, rng, counter=0, induction=False, defined=0):
         self.rng, self.lines = rng, ["trp-proof 1"]
         self.next_id = rng.choice([1, 1, 7, 100000])
         self.facts = {}  # id -> clause
@@ -642,6 +655,14 @@ class Prover:
                 i = self.emit_fact("a", c)
                 if c[0] == "E":
                     self.E.insert(0, i)
+        for _ in range(defined):
+            lits = [rng.choice([p, -p]) for p in rng.sample(range(1, self.n + 1), rng.randint(0, min(3, self.n)))]
+            p = self.declare(next(self.extra))
+            self.lines.append("d %d %s0" % (p, "".join("%d " % l for l in lits)))
+            new = sorted(conjunction_facts(p, lits), key=lambda c: sorted(c[1]))
+            rng.shuffle(new)
+            for c in new:
+                self.emit_fact("a", c)
         self.induction = induction
 
     def declare(self, name):
@@ -993,6 +1014,33 @@ c 14 0 12 0
 e
 q 14
 """)
+    F["names for conjunctions"] = ([cl("I", [p, q]), cl("S", [-p], [q]), cl("S", [-q], [p]), cl("U", [-p, -r]),
+                                    cl("U", [-q, -r]), cl("E", [], [r])], """trp-proof 1
+v 1 p
+v 2 q_1
+v 3 r
+v 4 none
+i 1 I 1 2 0
+i 2 S -1 0 2 0
+i 3 S -2 0 1 0
+i 4 U -1 -3 0
+i 5 U -2 -3 0
+i 6 E 0 3 0
+d 4 -1 -2 0
+a 7 U -4 -1 0
+a 8 U -4 -2 0
+a 9 U 4 1 2 0
+r 10 U 4 -3 0 4 5 9 0
+r 11 S 4 0 -4 0 -7 -8 2 3 9 0
+l 6
+h 12 4 0
+r 13 S 4 0 0 11 -10 12 0
+p 12 13
+c 14 4 0 12 0
+e
+r 15 I 0 14 7 8 1 0
+q 15
+""")
     k = [cl("I", [p]), cl("S", [-p], [p]), cl("E", [], [-p])]
     F["counter facts"] = (k, """trp-proof 1
 v 1 p
@@ -1036,7 +1084,8 @@ OPEN = {"loop, several members", "counter facts", "no rounds"}  # correct lines,
 
 def expected_rejections():
     F = fixed()
-    A, B, M, N, K = (F[n] for n in ("loop, D empty", "waiting, D not empty", "loop, several members", "induction", "counter facts"))
+    A, B, M, N, K, C = (F[n] for n in ("loop, D empty", "waiting, D not empty", "loop, several members", "induction",
+                                       "counter facts", "names for conjunctions"))
     big = "9" * 40
     # problem and proof, text to replace, new text, a part of the reason
     return [
@@ -1171,6 +1220,24 @@ def expected_rejections():
         (K, "a 9 S 3 0 -4 0", "a 9 S -3 0 -4 0", "not one of the facts"),
         (K, "a 20 E 0 7 0", "a 20 E 0 6 0", "not one of the facts"),
         (K, "a 1 U -3", "a 1 U -3 5", "not one of the facts"),
+        (C, "d 4 -1 -2 0", "d 4 -1 -2", "line ends"),
+        (C, "d 4 -1 -2 0", "d 4 -1 -2 0 0", "line should end"),
+        (C, "d 4 -1 -2 0", "d -4 -1 -2 0", "positive"),
+        (C, "d 4 -1 -2 0", "d 5 -1 -2 0", "not declared"),
+        (C, "d 4 -1 -2 0", "d 3 -1 -2 0", "occurs in the problem"),
+        (C, "d 4 -1 -2 0", "d 4 -1 -4 0", "used before"),
+        (C, "d 4 -1 -2 0", "d 4 -1 -2 0\nd 4 -1 -2 0", "used before"),
+        (C, "d 4 -1 -2 0", "d 4 -1 0", "not one of the facts"),
+        (C, "d 4 -1 -2 0", "d 4 -1 2 0", "not one of the facts"),
+        (C, "d 4 -1 -2 0\na 7 U -4 -1 0", "a 7 U -4 -1 0", "not one of the facts"),
+        (C, "a 7 U -4 -1 0", "a 7 U 4 -1 0", "not one of the facts"),
+        (C, "a 7 U -4 -1 0", "a 7 U -4 1 0", "not one of the facts"),
+        (C, "a 7 U -4 -1 0", "a 7 U -4 -1 -2 0", "not one of the facts"),
+        (C, "a 7 U -4 -1 0", "a 7 S -4 0 -1 0", "not one of the facts"),
+        (C, "a 7 U -4 -1 0", "a 7 U -4 0", "not one of the facts"),
+        (C, "a 9 U 4 1 2 0", "a 9 U 4 1 0", "not one of the facts"),
+        (C, "a 9 U 4 1 2 0", "a 9 U 4 1 2 3 0", "not one of the facts"),
+        (C, "a 9 U 4 1 2 0", "a 9 I 4 1 2 0", "not one of the facts"),
     ]
 
 
@@ -1246,12 +1313,13 @@ class Tester:
                 jobs = random.Random(ARGS.seed).sample(jobs, int(len(jobs) * ARGS.sample))
             a, b = self.compare(clauses, jobs)
             n, accepted = n + a, accepted + b
-        # every short clause as a fact for w and k
+        # every short clause as a fact for w, d and k
         clauses, text = fixed()["counter facts"]
-        head = text[:text.index("a 1 ")]
+        head = text[:text.index("a 1 ")].replace("v 7 c2\n", "v 7 c2\nv 8 n\n") + "d 8 1 -2 0\n"
         rounds, q, cs = [(-1, 2, 3, 4)], 5, [6, 7]
         good = counter_facts(rounds, q, cs) | {cl("S", [-2], [-1, 2]), cl("E", [-2], [-1]), cl("E", [], [-2])}
-        lits = [l for p in range(1, 8) for l in (p, -p)]
+        good |= conjunction_facts(8, [1, -2])
+        lits = [l for p in range(1, 9) for l in (p, -p)]
         sets = [frozenset(s) for k in range(4) for s in itertools.combinations(lits, k)]
         every = [("I", s, frozenset()) for s in sets] + [("U", s, frozenset()) for s in sets]
         every += [("S", s, t) for s in sets for t in sets if len(s) < 3 and len(s) + len(t) < 4]
@@ -1263,7 +1331,7 @@ class Tester:
         for c, (code, answer) in zip(every, self.many([(snf(clauses), head + line(c)) for c in every])):
             n += 1
             if (rejected_line(answer) == head.count("\n") + 2) != (c in good):
-                self.error("fact for a line w or k", snf(clauses), head + line(c), answer)
+                self.error("fact for a line w, d or k", snf(clauses), head + line(c), answer)
         print("2. systematic changes: %d runs, %d of them still proofs for both checkers" % (n, accepted))
 
     def compare(self, clauses, jobs):
@@ -1298,7 +1366,7 @@ class Tester:
             # proofs
             counter = rng.choice([0, 0, 0, 1, 1, 2]) if n < 3 else 0
             induction = rng.random() < .4
-            prover = Prover(clauses, n, rng, counter, induction)
+            prover = Prover(clauses, n, rng, counter, induction, 0 if counter else rng.choice([0, 0, 1, 2]))
             verdict = prover.refute()
             if verdict is None:
                 count["skipped"] += 1

@@ -55,12 +55,16 @@ namespace PropositionalProver
     //   the signatures (see infer.h) of the paths and of the step_next
     //   parts. If A is a subset of B, then every bit of A's signature is in
     //   B's. So backward subsumption skips a child if the clauses below it
-    //   have a wrong type or lack a literal that is still needed;
+    //   have a wrong type or lack a literal that is still needed, and
+    //   forward subsumption if all of them have a literal that the clause
+    //   does not have;
     // - the root can have hundreds of children, all other nodes have few.
     //   It has a place for each literal, and the children whose paths have
     //   some literals are found 64 at a time (see RootBlock);
     // - a clause at a node is looked at only if the signatures of the
-    //   step_next parts allow the subsumption.
+    //   step_next parts allow the subsumption;
+    // - where many step clauses have the same step_now part, their step_next
+    //   parts make another trie, of the same kind.
     class SubsumptionIndex 
     {
     private:
@@ -150,6 +154,10 @@ namespace PropositionalProver
             // removal
             Signature paths; // the paths from this child on, itself included
             Signature next;  // the step_next literals
+            // The literals that all these paths have, and all the step_next
+            // parts; perhaps too small after a removal
+            Signature common;
+            Signature commonNext;
             std::uint32_t key; // the literal, see Literal::getKey
             std::uint32_t types; // of the leading literals, see typeBit
         };
@@ -170,9 +178,14 @@ namespace PropositionalProver
             // others go on to the children.
             std::vector<Child> children; // by key, from the least
             std::vector<Entry> data;
+            // If more step clauses with a step_next part end here than
+            // maxSteps, these clauses are not in data but in a trie of
+            // their step_next parts, of which this is the root
+            Node* steps = 0;
             std::size_t runSize = 0;
-            // Set if there are children. For a node without them the
-            // clauses in data have the run anyway: many are long.
+            // Always set if there are children or steps, and in the tries of
+            // step_next parts. Elsewhere the clauses in data have the run
+            // anyway: many are long.
             std::vector<Literal> storedRun;
 
             Node() = default;
@@ -181,12 +194,12 @@ namespace PropositionalProver
             ~Node();
 
             bool
-            empty() const { return children.empty() && data.empty(); }
+            empty() const { return children.empty() && data.empty() && !steps; }
 
             LiteralRange
             run() const
             {
-                if(data.empty())
+                if(storedRun.size() == runSize)
                 {
                     return LiteralRange(storedRun.data(), storedRun.data() + runSize);
                 }
@@ -200,6 +213,15 @@ namespace PropositionalProver
             void
             split(std::size_t size);
 
+            // To be called before children or steps are added
+            void
+            storeRun();
+
+            // adds the summaries of all clauses at and below this node to
+            // those of the child
+            void
+            summarize(Child& child) const;
+
             // the child with this key, or the place for it
             std::vector<Child>::iterator
             find(std::uint32_t key);
@@ -207,6 +229,9 @@ namespace PropositionalProver
             std::ostream&
             dump(std::ostream& os, const int alignment = 0) const;
         };
+
+        // (scanning so many signatures takes about as long as a walk)
+        static constexpr std::size_t maxSteps = 32;
 
         static std::uint32_t
         typeBit(Attribute::AttributeType type) { return std::uint32_t(1) << type; }
@@ -233,6 +258,31 @@ namespace PropositionalProver
         static std::size_t
         erase(std::vector<Entry>& data, const PClause& pclause);
 
+        // puts a clause into the trie below a node (or at the node itself);
+        // its path goes on with the literals between the positions.
+        // storeRuns: this is a trie of step_next parts
+        void
+        insert(Node* node, Clause::const_iterator startPosition,
+                const Clause::const_iterator endPosition, const Entry& entry,
+                bool storeRuns);
+
+        // mySuffixes[i] is then the signature of the literals from i on
+        void
+        setSuffixes(Clause::const_iterator startPosition,
+                const Clause::const_iterator endPosition);
+
+        // The node where the path of the clause ends, which must be there
+        static Node*
+        findNode(Clause::const_iterator startPosition,
+                const Clause::const_iterator endPosition, Node* node);
+
+        static bool
+        isStep(const PClause& pclause)
+        {
+            return pclause->size() && pclause->getLeadingLiteral().getAttribute().getType()
+                == Attribute::step_next;
+        }
+
         static std::size_t
         remove(Clause::const_iterator startPosition, 
                 const Clause::const_iterator endPosition, Node& node, 
@@ -254,27 +304,44 @@ namespace PropositionalProver
                 const Clause::const_iterator endPosition,
                 PClause* found = 0) const;
 
+        // What forward subsumption looks for
+        struct Available
+        {
+            Signature path; // of literals that may be on the path
+            Signature next; // of literals that a step_next part may have
+            std::uint32_t types; // of the clauses
+
+            // May such a clause be below the child?
+            bool
+            allows(const Child& child) const
+            {
+                return !((child.common & ~path) | (child.commonNext & ~next))
+                    && (types & child.types);
+            }
+        };
+
         // visits the nodes whose path is a subset of the literals between
-        // startPosition and endPosition, until test(node data) returns a
-        // clause number
+        // startPosition and endPosition, until test(node) returns a
+        // clause number. available.path has the signature of these literals
         template<typename Test>
             static clauseid_t
             forwardWalk(Clause::const_iterator startPosition,
                     const Clause::const_iterator endPosition,
-                    const Node& node, const Test& test);
+                    const Node& node, const Available& available, const Test& test);
 
         // the same from the root
         template<typename Test>
             clauseid_t
             forwardWalk(Clause::const_iterator startPosition,
                     const Clause::const_iterator endPosition,
-                    const Test& test) const;
+                    Signature next, std::uint32_t types, const Test& test) const;
 
         // pclause and what backwardSubsumes needs to know about it
         struct BackwardQuery
         {
             const PClause& clause;
-            Clause::const_iterator end;
+            Clause::const_iterator end; // of its path
+            Clause::const_iterator nextEnd; // of its step_next literals
             Signature next; // of its step_next literals
             std::uint32_t types; // of the clauses that it may subsume
 
@@ -297,6 +364,7 @@ namespace PropositionalProver
         struct ForwardQuery
         {
             const LiteralRange& clause;
+            Clause::const_iterator nextEnd; // of its step_next literals
             Signature next; // of its step_next literals
             // types of leading literals, one bit for each: a clause of
             // these types subsumes the query if its path is included..
@@ -310,6 +378,8 @@ namespace PropositionalProver
         static clauseid_t
         forwardTestData(const std::vector<Entry>& data,
                 const ForwardQuery& query);
+        static clauseid_t
+        forwardTestNode(const Node& node, const ForwardQuery& query);
         // for all the clauses from the list, checks whether the 
         // clause is subsumed by the query. If yes, moves this clause 
         // into myBackwardSubsumptionList

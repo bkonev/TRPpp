@@ -182,7 +182,8 @@ namespace Proofs
             char kind = 'U';
             Ints now, next;
             clauseid_t clause = 0;  // of the main clause set, or
-            size_t definition = 0;  // the number of a definition
+            size_t definition = 0;  // the number of a definition, or
+            size_t exclusion = 0;   // of an exclusion of the loop walk
         };
 
         // a premise or member as the SAT solver sees it
@@ -220,11 +221,12 @@ namespace Proofs
                 add(c, Reference{true, index, atNext});
             }
 
-            // universal clauses at both moments and step clauses
+            // universal clauses at both moments and step clauses, from the
+            // given one on
             void
-            addStepPremises(const std::vector<Premise>& premises)
+            addStepPremises(const std::vector<Premise>& premises, size_t from = 0)
             {
-                for (size_t i = 0; i < premises.size(); ++i)
+                for (size_t i = from; i < premises.size(); ++i)
                 {
                     const Premise& p = premises[i];
                     if (p.kind == 'I') continue;
@@ -263,16 +265,25 @@ namespace Proofs
             // Asks the solvers about all members (and about the literal
             // excluded, unless 0)
             void solve(int excluded);
+            // the part of solve for the initial states: each of the clauses
+            // holds in all of them
+            void start(const std::vector<Ints>& clauses);
             // marks the member and what it rests on
             void use(size_t member);
+            // the same for one of the clauses of start
+            void useStart(size_t clause);
+
+        private:
+            [[noreturn]] static void
+            fail(const char* what)
+            {
+                throw Failure(std::string("the SAT solver does not confirm the ") + what);
+            }
         };
 
         void
         Invariant::solve(int excluded)
         {
-            const auto fail = [](const char* what) {
-                throw Failure(std::string("the SAT solver does not confirm the ") + what);
-            };
             usedMembers.assign(members.size(), 0);
             if (excluded)
             {
@@ -293,6 +304,15 @@ namespace Proofs
                 if (!consecution.solver.query(cube)) fail("preservation of an invariant");
             }
             consecution.solver.finish();
+            start(members);
+            if (excluded)
+                for (size_t i : exclusion.mark(0))
+                    if (exclusion.references[i].member) use(exclusion.references[i].index);
+        }
+
+        void
+        Invariant::start(const std::vector<Ints>& clauses)
+        {
             // Initiation speaks of one state. That the state has a
             // successor may matter: then the states without one
             // are excluded one after another, by universal clauses
@@ -307,10 +327,10 @@ namespace Proofs
                 initiation.add(c, Reference{false, i, false});
             }
             deadEnds.addStepPremises(premises);
-            for (size_t j = 0; j < members.size(); ++j)
+            for (const Ints& clause : clauses)
             {
                 Ints cube;
-                for (int l : members[j]) cube.push_back(-now(l));
+                for (int l : clause) cube.push_back(-now(l));
                 while (!initiation.solver.query(cube))
                 {
                     Ints state, core, end;
@@ -323,9 +343,14 @@ namespace Proofs
             }
             initiation.solver.finish();
             deadEnds.solver.finish();
-            if (excluded)
-                for (size_t i : exclusion.mark(0))
-                    if (exclusion.references[i].member) use(exclusion.references[i].index);
+        }
+
+        void
+        Invariant::useStart(size_t clause)
+        {
+            for (size_t i : initiation.mark(clause))
+                if (initiation.references[i].member)
+                    deadEnds.mark(initiation.references[i].index);
         }
 
         void
@@ -341,9 +366,7 @@ namespace Proofs
                 for (size_t i : consecution.mark(j))
                     if (consecution.references[i].member)
                         open.push_back(consecution.references[i].index);
-                for (size_t i : initiation.mark(j))
-                    if (initiation.references[i].member)
-                        deadEnds.mark(initiation.references[i].index);
+                useStart(j);
             }
         }
 #endif // TRP_HAVE_CADICAL
@@ -502,9 +525,12 @@ namespace Proofs
                 long fact;
             };
             std::vector<Definition> myDefinitions;
+            std::map<int, Ints> myConjunctions; // names for conjunctions of literals
 
             void
             introduceWaiting(int w);
+            void
+            introduceConjunction(int p);
             long
             eventualityFact(clauseid_t id);
             long
@@ -526,12 +552,50 @@ namespace Proofs
             long
             premiseFact(const Premise& p)
             {
-                return p.clause ? myClauseFacts.at(p.clause) : definition(p.definition - 1);
+                return p.clause ? myClauseFacts.at(p.clause)
+                    : p.definition ? definition(p.definition - 1)
+                    : myExclusions.at(p.exclusion - 1).fact;
             }
+
+            // What the loop walk has excluded (temporal_resolution/loopwalk.h):
+            // the clause holds in every state. The first query to
+            // myWalk says that the clause holds in every state with goal
+            // (without a goal: every state) that has a successor, the
+            // others that states without it have no successor with
+            // one of its literals
+            struct Exclusion
+            {
+                int goal;
+                Ints clause;
+                size_t firstQuery, queries;
+                bool used;
+                long fact;
+            };
+            std::vector<Exclusion> myExclusions;
 #ifdef TRP_HAVE_CADICAL
+            std::unique_ptr<Derivation> myWalk;
+
+            const std::vector<Premise>* myWalkPremises = 0;
+
+            void
+            solveExclusions(const Counting& c, std::vector<Premise>& premises);
+            void
+            needExclusion(size_t exclusion);
+            void
+            writeExclusions();
+            int
+            counterLiteral(int l) const;
+            void
+            define(char kind, const Ints& now, const Ints& next, std::vector<Premise>& premises,
+                    clauseid_t eventuality = 0);
+
             std::vector<long>
             writeLemmas(const Derivation& d, const std::vector<Premise>& premises,
                     const std::vector<long>& members, char kind, char answerKind);
+            void
+            writeLemmas(const Derivation& d, const std::vector<Premise>& premises,
+                    const std::vector<long>& members, char kind, char answerKind,
+                    size_t from, size_t to, std::vector<long>& facts);
             void
             prepareFacts(const Derivation& d, const std::vector<Premise>& premises);
             void
@@ -540,6 +604,8 @@ namespace Proofs
             needPremises(const Derivation& d, const std::vector<Premise>& premises);
             void
             needPremises(const Invariant& invariant);
+            std::vector<long>
+            writeStart(const Invariant& v);
             void
             writeInvariant(InvariantState& state);
             void
@@ -611,10 +677,13 @@ namespace Proofs
         {
             // A waiting literal must have its line w before it occurs
             // anywhere, and may occur first in an invariant: so it is
-            // introduced as soon as it has a number
-            if (myFileNumbers[static_cast<size_t>(std::abs(l))] == 0
-                    && myGoals.count(std::abs(l)))
-                introduceWaiting(std::abs(l));
+            // introduced as soon as it has a number. The same for the name
+            // of a conjunction
+            if (myFileNumbers[static_cast<size_t>(std::abs(l))] == 0)
+            {
+                if (myGoals.count(std::abs(l))) introduceWaiting(std::abs(l));
+                if (myConjunctions.count(std::abs(l))) introduceConjunction(std::abs(l));
+            }
             int& n = myFileNumbers[static_cast<size_t>(std::abs(l))];
             if (n == 0)
             {
@@ -679,12 +748,14 @@ namespace Proofs
                 myReasons[static_cast<size_t>(std::abs(l))] = reason;
                 trail.push_back(l);
             };
+            bool tautology = false;     // needs no hints
             for (int l : clause)
                 if (value(l) == 0) assign(-l, -1);
+                else if (value(l) > 0) tautology = true;
             std::vector<char> done(candidates.size(), 0);
             std::vector<size_t> order;
             bool refuted = false;
-            for (bool progress = true; progress && !refuted; )
+            for (bool progress = !tautology; progress && !refuted; )
             {
                 progress = false;
                 for (size_t h = 0; h < candidates.size() && !refuted; ++h)
@@ -743,6 +814,7 @@ namespace Proofs
                 std::reverse(result.begin(), result.end());
             }
             for (int l : trail) myValues[static_cast<size_t>(std::abs(l))] = 0;
+            if (tautology) return Hints();
             if (!refuted)
                 throw Failure("a step of the proof does not follow by unit propagation "
                         "(fact " + std::to_string(myFacts.size()) + ")");
@@ -948,9 +1020,12 @@ namespace Proofs
         Writer::needPremises(const Derivation& d, const std::vector<Premise>& premises)
         {
             for (size_t i = 0; i < d.usedPremises.size(); ++i)
-                if (d.usedPremises[i] && !d.references[i].member
-                        && premises[d.references[i].index].clause)
-                    need(premises[d.references[i].index].clause);
+            {
+                if (!d.usedPremises[i] || d.references[i].member) continue;
+                const Premise& p = premises[d.references[i].index];
+                if (p.clause) need(p.clause);
+                if (p.exclusion) needExclusion(p.exclusion - 1);
+            }
         }
 
         void
@@ -979,6 +1054,108 @@ namespace Proofs
             needPremises(invariant.initiation, invariant.premises);
             needPremises(invariant.deadEnds, invariant.premises);
             needPremises(invariant.exclusion, invariant.premises);
+            // (last, as the others need exclusions)
+            if (myWalk) needPremises(*myWalk, *myWalkPremises);
+        }
+
+        // a literal over the numbers of the counting rule
+        int
+        Writer::counterLiteral(int l) const
+        {
+            const int p = myCounter.at(static_cast<size_t>(std::abs(l)));
+            return l > 0 ? p : -p;
+        }
+
+        void
+        Writer::define(char kind, const Ints& current, const Ints& following,
+                std::vector<Premise>& premises, clauseid_t eventuality)
+        {
+            myDefinitions.push_back(Definition{kind, current, following, eventuality, 0});
+            Premise p;
+            p.kind = kind;
+            p.now = current;
+            p.next = following;
+            p.definition = myDefinitions.size();
+            premises.push_back(p);
+        }
+
+        // Asks a solver about the exclusions of the loop walk, one after
+        // another. They become premises, with names for their cubes
+        void
+        Writer::solveExclusions(const Counting& c, std::vector<Premise>& premises)
+        {
+            if (c.exclusions.empty()) return;
+            myWalk.reset(new Derivation());
+            myWalkPremises = &premises;
+            size_t given = 0, queries = 0;
+            for (const Counting::Exclusion& x : c.exclusions)
+            {
+                Exclusion e;
+                e.goal = x.goal ? counterLiteral(x.goal) : 0;
+                e.used = false;
+                e.fact = 0;
+                for (const std::vector<int>& cube : x.cubes)
+                {
+                    Ints all;
+                    for (int l : cube) all.push_back(counterLiteral(l));
+                    if (all.size() == 1)
+                    {
+                        e.clause.push_back(all[0]);
+                        continue;
+                    }
+                    const int p = newProposition("cnt_p", myConjunctions.size());
+                    myConjunctions[p] = all;
+                    Ints last(1, p);
+                    for (int l : all)
+                    {
+                        define('U', {-p, l}, {}, premises);
+                        last.push_back(-l);
+                    }
+                    define('U', last, {}, premises);
+                    e.clause.push_back(p);
+                }
+                myWalk->addStepPremises(premises, given);
+                given = premises.size();
+                e.firstQuery = queries;
+                const auto ask = [&](int l) {
+                    Ints query;
+                    for (int k : e.clause) query.push_back(-now(k));
+                    if (l) query.push_back(l);
+                    if (!myWalk->solver.query(query))
+                        throw Failure("the SAT solver does not confirm a loop of the walk");
+                    ++queries;
+                };
+                ask(e.goal ? now(e.goal) : 0);
+                if (e.goal)
+                    for (int k : e.clause) ask(next(k));
+                e.queries = queries - e.firstQuery;
+                myExclusions.push_back(e);
+                Premise p;
+                p.now = e.clause;
+                p.exclusion = myExclusions.size();
+                premises.push_back(p);
+                if (e.clause.empty()) break;    // a contradiction
+            }
+            myWalk->solver.finish();
+        }
+
+        void
+        Writer::needExclusion(size_t exclusion)
+        {
+            std::vector<size_t> open(1, exclusion);
+            while (!open.empty())
+            {
+                Exclusion& e = myExclusions.at(open.back());
+                open.pop_back();
+                if (e.used) continue;
+                e.used = true;
+                for (size_t q = 0; q < e.queries; ++q)
+                    for (size_t i : myWalk->mark(e.firstQuery + q))
+                    {
+                        const Premise& p = myWalkPremises->at(myWalk->references[i].index);
+                        if (p.exclusion) open.push_back(p.exclusion - 1);
+                    }
+            }
         }
 
         // The definitions of the counter and what follows from them. The
@@ -990,18 +1167,40 @@ namespace Proofs
             for (clauseid_t p : c.premises) invariant.premises.push_back(premise(p));
             myCounter.assign(1, 0);
             for (Lit p : c.propositions) myCounter.push_back(literal(p));
-            const auto number = [this](int l) {
-                const int p = myCounter.at(static_cast<size_t>(std::abs(l)));
-                return l > 0 ? p : -p;
-            };
+            const auto number = [this](int l) { return counterLiteral(l); };
             const size_t m = c.goals.size();
             if (c.own)
                 for (size_t j = 0; j < m; ++j)
                 {
-                    const int w = newProposition("cnt_w", j);
+                    const int w = newProposition("cnt_w", j), l = number(c.goals[j].first);
                     myCounter.push_back(w);
-                    myGoals[w] = number(c.goals[j].first);
+                    myGoals[w] = l;
+                    for (const RawClause& v : myLog.eventualities())
+                    {
+                        if (literal(v.next[0]) != l) continue;
+                        Ints u = literals(v.now);
+                        u.push_back(l);
+                        u.push_back(w);
+                        define('U', u, Ints(), invariant.premises, v.id);
+                    }
+                    define('S', {-w}, {l, w}, invariant.premises);
                 }
+            solveExclusions(c, invariant.premises);
+            if (c.rounds == 0)
+            {
+                // no counter: no initial state is left
+                if (!myExclusions.empty() && myExclusions.back().clause.empty())
+                {
+                    needExclusion(myExclusions.size() - 1);
+                }
+                else
+                {
+                    invariant.start(std::vector<Ints>(1));
+                    invariant.useStart(0);
+                }
+                needPremises(invariant);
+                return;
+            }
             const size_t e = myCounter.size();
             for (size_t j = 0; j < m; ++j) myCounter.push_back(newProposition("cnt_e", j));
             const size_t d = myCounter.size();
@@ -1009,26 +1208,13 @@ namespace Proofs
             const int q = newProposition("cnt_q", 0);
             myCounter.push_back(q);
             for (size_t i = 1; i <= c.rounds; ++i) myCounter.push_back(newProposition("cnt_c", i));
-            const auto define = [this](char kind, const Ints& current, const Ints& following,
-                    clauseid_t eventuality = 0) {
-                myDefinitions.push_back(Definition{kind, current, following, eventuality, 0});
+            const auto define = [this, &invariant](char kind, const Ints& current, const Ints& following) {
+                this->define(kind, current, following, invariant.premises);
             };
             for (size_t j = 0; j < m; ++j)
             {
                 const int l = number(c.goals[j].first), w = number(c.goals[j].second);
                 const int ej = myCounter[e + j], dj = myCounter[d + j];
-                if (c.own)
-                {
-                    for (const RawClause& v : myLog.eventualities())
-                    {
-                        if (literal(v.next[0]) != l) continue;
-                        Ints u = literals(v.now);
-                        u.push_back(l);
-                        u.push_back(w);
-                        define('U', u, Ints(), v.id);
-                    }
-                    define('S', {-w}, {l, w});
-                }
                 define('U', {-ej, dj, -w, l}, {});
                 define('U', {ej, -dj}, {});
                 define('U', {ej, w}, {});
@@ -1050,15 +1236,6 @@ namespace Proofs
                 define('S', i > 1 ? Ints{-before, -q} : Ints{-q}, {ci});
                 define('S', {ci, q}, {-ci});
                 if (i > 1) define('S', {ci, before}, {-ci});
-            }
-            for (size_t k = 0; k < myDefinitions.size(); ++k)
-            {
-                Premise p;
-                p.kind = myDefinitions[k].kind;
-                p.now = myDefinitions[k].now;
-                p.next = myDefinitions[k].next;
-                p.definition = k + 1;
-                invariant.premises.push_back(p);
             }
             for (const std::vector<int>& clause : c.invariant)
             {
@@ -1093,12 +1270,13 @@ namespace Proofs
                 state->premises = premisesBefore(c.time);
                 state->usedMembers.assign(c.members.size(), 0);
                 state->derivation.addStepPremises(state->premises);
-                for (const std::vector<Lit>& m : c.members)
+                for (const RawClause& m : c.members)
                 {
                     Ints cube;
-                    for (int l : literals(m)) cube.push_back(-now(l));
+                    for (int l : literals(m.now)) cube.push_back(-now(l));
+                    for (int l : literals(m.next)) cube.push_back(-next(l));
                     if (!state->derivation.solver.query(cube))
-                        throw Failure("the SAT solver does not confirm a universal clause");
+                        throw Failure("the SAT solver does not confirm a clause");
                 }
                 state->derivation.solver.finish();
             }
@@ -1138,6 +1316,15 @@ namespace Proofs
             const int l = declare(myGoals.at(w));
             const int n = declare(w);
             myFile.line("w " + std::to_string(n) + " " + std::to_string(l));
+        }
+
+        void
+        Writer::introduceConjunction(int p)
+        {
+            if (!myIntroduced.insert(p).second) return;
+            std::string line;
+            for (int l : myConjunctions.at(p)) line += " " + std::to_string(declare(l));
+            myFile.line("d " + std::to_string(declare(p)) + line + " 0");
         }
 
         long
@@ -1433,14 +1620,24 @@ namespace Proofs
         }
 
         // The lemmas used, as facts of the given kind, answers to queries of another
-        // one; members: the facts of the members (or of the dead ends)
+        // one (if they have no literals at the next moment); members: the facts of the members (or of the dead ends)
         std::vector<long>
         Writer::writeLemmas(const Derivation& d, const std::vector<Premise>& premises,
                 const std::vector<long>& members, char kind, char answerKind)
         {
+            std::vector<long> facts(d.solver.lemmas().size(), 0);
+            writeLemmas(d, premises, members, kind, answerKind, 0, facts.size(), facts);
+            return facts;
+        }
+
+        // the same for some of the lemmas
+        void
+        Writer::writeLemmas(const Derivation& d, const std::vector<Premise>& premises,
+                const std::vector<long>& members, char kind, char answerKind,
+                size_t begin, size_t end, std::vector<long>& facts)
+        {
             const std::vector<SatProof::Lemma>& lemmas = d.solver.lemmas();
-            std::vector<long> facts(lemmas.size(), 0);
-            for (size_t k = 0; k < d.usedLemmas.size(); ++k)
+            for (size_t k = begin; k < std::min(end, d.usedLemmas.size()); ++k)
             {
                 if (!d.usedLemmas[k]) continue;
                 const SatProof::Lemma& lemma = lemmas[k];
@@ -1463,17 +1660,68 @@ namespace Proofs
                 }
                 Ints current, following;
                 for (int l : lemma.literals) (l % 2 ? following : current).push_back(l / 2);
-                facts[k] = step(d.solver.isAnswer(static_cast<int>(k)) ? answerKind : kind,
-                        current, following, hints);
+                const bool answer = d.solver.isAnswer(static_cast<int>(k)) && following.empty();
+                facts[k] = step(answer ? answerKind : kind, current, following, hints);
             }
-            return facts;
         }
 
+        // The exclusions used, in their order: a lemma may rest on those
+        // before it
         void
-        Writer::writeInvariant(InvariantState& state)
+        Writer::writeExclusions()
         {
-            Invariant& v = state.invariant;
-            state.conclusions.assign(v.members.size(), 0);
+            if (!myWalk) return;
+            const Derivation& d = *myWalk;
+            const std::vector<long> none;
+            std::vector<long> facts(d.solver.lemmas().size(), 0);
+            size_t written = 0;
+            for (Exclusion& e : myExclusions)
+            {
+                if (!e.used) continue;
+                std::vector<long> answers;
+                size_t end = written;
+                for (size_t q = 0; q < e.queries; ++q)
+                    end = std::max(end, static_cast<size_t>(d.solver.answer(e.firstQuery + q)) + 1);
+                writeLemmas(d, *myWalkPremises, none, 'S', 'U', written, end, facts);
+                written = end;
+                for (size_t q = 0; q < e.queries; ++q)
+                    answers.push_back(facts[static_cast<size_t>(d.solver.answer(e.firstQuery + q))]);
+                if (e.goal == 0)
+                {
+                    e.fact = answers[0];
+                    continue;
+                }
+                // The goal comes again and again: a loop for it, with the
+                // clause as its only member
+                long comes = 0;
+                if (e.goal < 0 && myGoals.count(-e.goal))
+                    comes = waitingNever(-e.goal);
+                else
+                    for (const RawClause& v : myLog.eventualities())
+                        if (comes == 0 && v.now.empty() && literal(v.next[0]) == e.goal)
+                            comes = eventualityFact(v.id);
+                if (comes == 0) throw Failure("a loop of the walk for a literal that need not come");
+                declareAll(e.clause);
+                myFile.line("l " + std::to_string(comes));
+                Ints hypothesis(e.clause);
+                hypothesis.push_back(e.goal);
+                const std::string clause = text('U', e.clause, Ints()).substr(2);
+                const long h = newFact('S', Ints(), hypothesis);
+                myFile.line("h " + std::to_string(h) + " " + clause);
+                Hints hints{h, -answers[0]};
+                hints.insert(hints.end(), answers.begin() + 1, answers.end());
+                const long derived = step('S', e.clause, Ints(), hints);
+                myFile.line("p " + std::to_string(h) + " " + std::to_string(derived));
+                e.fact = newFact('U', e.clause, Ints());
+                myFile.line("c " + std::to_string(e.fact) + " " + clause + " " + std::to_string(h) + " 0");
+                myFile.line("e");
+            }
+        }
+
+        // The facts for the queries of Invariant::start
+        std::vector<long>
+        Writer::writeStart(const Invariant& v)
+        {
             // initial states: those without a successor first
             prepareFacts(v.deadEnds, v.premises);
             prepareFacts(v.initiation, v.premises);
@@ -1483,7 +1731,15 @@ namespace Proofs
             for (size_t k = 0; k < v.ends; ++k)
                 ends.push_back(excluded.empty() ? 0
                         : excluded[static_cast<size_t>(v.deadEnds.solver.answer(k))]);
-            const std::vector<long> initial = writeLemmas(v.initiation, v.premises, ends, 'I', 'I');
+            return writeLemmas(v.initiation, v.premises, ends, 'I', 'I');
+        }
+
+        void
+        Writer::writeInvariant(InvariantState& state)
+        {
+            Invariant& v = state.invariant;
+            state.conclusions.assign(v.members.size(), 0);
+            const std::vector<long> initial = writeStart(v);
             if (std::find(v.usedMembers.begin(), v.usedMembers.end(), 1) == v.usedMembers.end())
                 return;
             prepareFacts(v.consecution, v.premises);
@@ -1532,8 +1788,9 @@ namespace Proofs
                 // the solver's answer can be a smaller clause
                 const long answer = lemmas[static_cast<size_t>(state.derivation.solver.answer(m))];
                 const FactInfo& f = myFacts[static_cast<size_t>(answer)];
-                state.conclusions[m] = f.end - f.begin == c.members[m].size() ? answer
-                    : step('U', literals(c.members[m]), Ints(), Hints(1, answer));
+                const RawClause& member = c.members[m];
+                state.conclusions[m] = f.end - f.begin == member.now.size() + member.next.size() ? answer
+                    : step(member.kind, literals(member.now), literals(member.next), Hints(1, answer));
             }
         }
 
@@ -1541,6 +1798,14 @@ namespace Proofs
         long
         Writer::writeCounting(const Counting& c, InvariantState& state)
         {
+            writeExclusions();
+            if (c.rounds == 0)
+            {
+                if (!myExclusions.empty() && myExclusions.back().clause.empty())
+                    return myExclusions.back().fact;
+                const Invariant& start = state.invariant;
+                return writeStart(start).at(static_cast<size_t>(start.initiation.solver.answer(0)));
+            }
             const size_t m = c.goals.size();
             const size_t e = 1 + c.propositions.size() + (c.own ? m : 0);
             std::string line = "k " + std::to_string(c.rounds);

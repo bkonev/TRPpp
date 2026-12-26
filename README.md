@@ -30,31 +30,38 @@ The defaults are the options that solved most formulas in our benchmarks:
 | `--select-by` | `RR` | each round of loop searches starts after the eventuality that gave something new |
 | `--relevant-loops` | `candidates` | drops loop candidates that cannot give a new clause |
 | `--loop-limit` | `20000` | stops a breadth-first loop search after this many resolvents and turns to the next eventuality; the limit grows when no eventuality gives anything new, so no loop is missed; `0` for no limit |
+| `--saturation-limit` | `1000` | after a loop, stops the saturation of the clause set after this many resolvents and goes on with the loop searches; it is finished when they find nothing new, so nothing is missed; `0` for no limit; see [doc/hybrid_ideas/I_limited_saturation.md](doc/hybrid_ideas/I_limited_saturation.md) |
 | `--literal-loops` | `on` (SAT-based) | before a breadth-first search, looks for a loop made of single literals; see [doc/hybrid_ideas/F_literal_loops.md](doc/hybrid_ideas/F_literal_loops.md) for this, `--early-loops` and `--loop-limit` |
 | `--early-loops` | `on` (SAT-based) | looks for these loops, and for literals that are false in every state, also before the first saturation; needs `--literal-loops` |
+| `--candidate-loops` | `on` (SAT-based) | after every iteration of a breadth-first search, looks for a loop made of some of its candidates; `first` uses such a loop at once, `on` first goes on for a while to find a greater one; see [doc/hybrid_ideas/H_candidate_loops.md](doc/hybrid_ideas/H_candidate_loops.md) |
 | `--shorten` | `on` (SAT-based) | replaces a derived clause by a universal clause with fewer of its literals, if there is one that holds as well; see [doc/hybrid_ideas/G_clause_shortening.md](doc/hybrid_ideas/G_clause_shortening.md) |
+| `--shorten-steps` | `200000` (SAT-based) | once one saturation has made this many resolvents, `--shorten` looks for shorter step clauses, too; `0` for never |
+| `--shorten-candidates` | `on` (SAT-based) | `--shorten` for the candidates of the breadth-first loop search, after every iteration; needs `--candidate-loops`; see [doc/hybrid_ideas/H_candidate_loops.md](doc/hybrid_ideas/H_candidate_loops.md) |
+| `--partial-lists` | `on` (SAT-based) | when a breadth-first search is stopped at `--loop-limit`, looks for a loop among the candidates of the unfinished iteration; needs `--candidate-loops`; see [doc/hybrid_ideas/H_candidate_loops.md](doc/hybrid_ideas/H_candidate_loops.md) |
 | `--induction-candidates` | `on` (SAT-based) | adds invariants of the initial states before the first saturation |
 | `--induction-aug` | `pending` (SAT-based) | adds invariants before the first loop search |
 | `--ordering` | `product` | numbers the propositions so that those that take part in few inferences are resolved upon first; see [doc/ordering.md](doc/ordering.md) |
 | lasso search | on (SAT-based) | looks for a model with a SAT solver in a second thread; `--no-lasso` turns it off |
 | `--counting` | `thread` (SAT-based) | tries to refute the input by counting, in a third thread; `off` turns it off |
+| `--loop-walk` | `on` (SAT-based) | in the same thread, in turn with counting: walks from an initial state from eventuality to eventuality; where it cannot go on it has found a loop, and if it comes back to an earlier state, a model; see [doc/hybrid_ideas/J_loop_walk.md](doc/hybrid_ideas/J_loop_walk.md) |
 
 The SAT-based ones need a build with [CaDiCaL](#cadical); without it they are
 off. To search as TRP++ did before these options:
 
 ```sh
-trp++ --no-lasso --counting=off --select-by=DFS --induction-candidates=off --induction-aug=off --relevant-loops=off --ordering=input --loop-limit=0 --literal-loops=off --shorten=off clauses.trp
+trp++ --no-lasso --counting=off --select-by=DFS --induction-candidates=off --induction-aug=off --relevant-loops=off --ordering=input --loop-limit=0 --saturation-limit=0 --literal-loops=off --candidate-loops=off --shorten=off clauses.trp
 ```
 
 The threads run next to resolution, and the first answer wins. The counting rule
 (k-liveness) shows that the eventualities can only be fulfilled a bounded number
-of times. (`--counting=early` or `late` runs it before or during the search
+of times. The loop walk finds loops that the counting rule can use, and can also
+refute the input or find a model by itself. (`--counting=early` or `late` runs it before or during the search
 instead.) If it is the one to answer, `--counting-certificate=FILE` writes a
 certificate, which `tools/check_counting.py --input clauses.trp FILE` checks
-independently against the input. (As with `--proof` below, the file is refused
-at the start if it cannot be written or is one of the other files, an old one is
-removed, and the exit status is 4 if the certificate is lost.) For answers by
-resolution only, use `--counting=off`.
+independently against the input. There is no loop walk then. (As with `--proof`
+below, the file is refused at the start if it cannot be written or is one of the
+other files, an old one is removed, and the exit status is 4 if the certificate
+is lost.) For answers by resolution only, use `--counting=off`.
 
 ### Proofs and models
 
@@ -75,6 +82,16 @@ says so and its exit status is 4. The format is described in
 [doc/proofs.md](doc/proofs.md).
 
 `trp++ --help` lists all options.
+
+`tools/aig2snf.py circuit.aig clauses.trp` writes a hardware design in the
+format AIGER 1.9 with a justice property as SNF clauses, satisfiable if and
+only if the property fails; see
+[doc/liveness_circuits.md](doc/liveness_circuits.md).
+`tools/qbf2snf.py formula.qdimacs clauses.trp` writes a quantified Boolean
+formula, satisfiable if and only if the formula is true, and
+`tools/k2snf.py formula clauses.trp` a formula of the modal logic K,
+satisfiable if and only if the formula is; see
+[doc/qbf_modal_benchmarks.md](doc/qbf_modal_benchmarks.md).
 
 ## Build Prerequisites
 

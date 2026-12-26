@@ -259,7 +259,7 @@ namespace Proofs
     }
 
     void
-    Log::consequences(clauseid_t note, const std::vector<std::vector<Lit>>& members)
+    Log::consequences(clauseid_t note, const std::vector<RawClause>& members)
     {
         Consequences& c = myConsequences[note];
         c.time = Clause::reserveId();

@@ -37,7 +37,15 @@ namespace Proofs
     {
         if (mySolver)
         {
-            mySolver->close_proof_trace();
+            // An exception in the middle of a call (out of memory) can leave
+            // the solver in a state in which closing the trace is a fatal
+            // error; then the solver is only deleted. Either way it goes
+            // before the file, which it may still write to.
+            if (mySolver->state() & CaDiCaL::VALID)
+            {
+                mySolver->close_proof_trace();
+            }
+            mySolver.reset();
         }
         std::fclose(myTrace);
     }

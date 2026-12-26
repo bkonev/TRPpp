@@ -412,7 +412,9 @@ namespace Adaptors
         LiteralList emptyLiteralList;
         IsUniversal isUniversal;
         IsStep isStep;
-        const_internal_rep_iterator iend = adaptor.end();
+        // The active clauses only: when a saturation was stopped (see
+        // Prover::saturateWithin), the passive ones are left for later
+        const PropositionalProver::Active& active = adaptor.get_first();
 
         // A universal clause C also holds in the current state. A step
         // clause P => next D whose left-hand side P contradicts C (that
@@ -429,8 +431,8 @@ namespace Adaptors
             Proofs::Log::current->newLoopClauses();
         }
 
-        for(const_internal_rep_iterator i = adaptor.begin();
-                i != iend; ++i)
+        for(PropositionalProver::Active::const_iterator i = active.begin();
+                i != active.end(); ++i)
         {
             if(isUniversal(*i))
             {
@@ -449,7 +451,7 @@ namespace Adaptors
                     Proofs::Log::current->loopUniversal(tmpSClause.getId(), (*i)->getId());
                 }
             }
-            if(isStep(*i) && !adaptor.get_first().universalSubsumes(**i))
+            if(isStep(*i) && !active.universalSubsumes(**i))
             {
                 this->toFirst(*i);
             }

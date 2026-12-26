@@ -96,7 +96,8 @@ namespace TemporalProver
                     const std::vector<std::vector<PLit>>& universals,
                     const std::vector<Step>& steps);
 
-            void
+            // returns the number of the new step
+            std::size_t
             add(const State& x, const State& y);
 
         private:
@@ -136,11 +137,18 @@ namespace TemporalProver
         std::vector<Step> mySteps;
 
         unsigned long mySolverCalls = 0;
+        // propositions and clauses, for every call (see effort)
+        unsigned long myCallEffort = 0;
         double mySolverSeconds = 0;
 
         StepRelation()
         : mySolver(new CaDiCaL::Solver())
         {
+            // The solver is called many thousand times. Before each call it
+            // would try some simple assignments of all variables, which
+            // takes longer than most of our questions, and its ticks do not
+            // count that.
+            mySolver->set("lucky", 0);
             mySolver->connect_terminator(&myTerminator);
         }
 
@@ -157,6 +165,23 @@ namespace TemporalProver
         numberOfClauses() const
         {
             return myUniversalClauses.size() + mySteps.size();
+        }
+
+        // The effort so far, independent of the machine: the memory
+        // accesses that CaDiCaL counts (ticks), and for every call the
+        // propositions and clauses
+        unsigned long
+        effort() const
+        {
+            const std::int64_t ticks = mySolver->get_statistic_value("ticks");
+            return (ticks > 0 ? static_cast<unsigned long>(ticks) : 0) + myCallEffort;
+        }
+
+        void
+        countCall()
+        {
+            ++mySolverCalls;
+            myCallEffort += 4 * myPropositions.size() + numberOfClauses();
         }
 
         int
@@ -322,7 +347,7 @@ namespace TemporalProver
                 mySolver->constrain(0);
             for (int a : assumptions)
                 mySolver->assume(a);
-            ++mySolverCalls;
+            countCall();
             const std::chrono::steady_clock::time_point start =
                 std::chrono::steady_clock::now();
             const int result = mySolver->solve();
@@ -342,7 +367,7 @@ namespace TemporalProver
         for (int a : assumptions)
             mySolver->assume(a);
         mySolver->limit("conflicts", conflicts);    // for one call
-        ++mySolverCalls;
+        countCall();
         const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
         const int result = mySolver->solve();
         mySolverSeconds += std::chrono::duration<double>(
@@ -398,7 +423,7 @@ namespace TemporalProver
 
     template<typename ClauseSet>
     template<std::size_t numberOfWords>
-    void
+    std::size_t
     StepRelation<ClauseSet>::Pool<numberOfWords>::add(const State& x, const State& y)
     {
         // a free place, or the places in turn
@@ -433,6 +458,7 @@ namespace TemporalProver
             set(myY[k], y[k] > 0);
         }
         myValid[i] |= bit;
+        return place;
     }
 
     template<typename ClauseSet>

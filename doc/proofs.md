@@ -21,8 +21,9 @@ every clause, the rule and the parents, and print the ancestors of the empty
 clause. The recording is cheap, since the parents are known when a clause is
 made. But some of the steps of TRP++ have no two parents: a loop conclusion
 rests on a saturation of its own, and the clauses of the SAT-based rules
-(induction, counting, the frame search, literal loops, literals that are false
-in every state, shortened clauses) come from solver calls.
+(induction, counting, the loop walk, the frame search, literal loops, loops
+made of candidates, literals that are false in every state, shortened clauses) come
+from solver calls.
 
 **Leave a trail, as SAT solvers do.** DRAT files list the clauses learned and
 leave it to the checker to find out why each follows. Writing is cheap, but
@@ -77,7 +78,7 @@ believe this.
 
 ## 3. Models
 
-"Satisfiable" comes from the lasso search, which has a model, or from
+"Satisfiable" comes from the lasso search or the loop walk, which have a model, or from
 saturation, which has not: a saturated clause set only says that there is one.
 [model.cc](../src/proof/model.cc) then builds it.
 

@@ -17,6 +17,7 @@
 #include <map>
 #include <string>
 #include <utility>
+#include <unordered_set>
 #include <vector>
 #include "misc/scalar.h"
 #include "stl_tim/clause.h"
@@ -109,12 +110,12 @@ namespace Proofs
         std::vector<clauseid_t> premises;
     };
 
-    // universal clauses that follow from the clauses made before, for
-    // every state with a successor
+    // universal and step clauses that follow from the clauses made before:
+    // the universal ones hold in every state with a successor
     struct Consequences
     {
         clauseid_t time = 0;
-        std::vector<std::vector<Lit>> members;
+        std::vector<RawClause> members;
     };
 
     // The counting rule's certificate (temporal_resolution/countingrule.h),
@@ -130,6 +131,17 @@ namespace Proofs
         std::vector<std::pair<int, int>> goals;
         std::vector<std::vector<int>> invariant;
         std::vector<clauseid_t> premises;
+
+        // What the walk has excluded before (loopwalk.h), in this order:
+        // every state of a model is in one of the cubes. goal: that of the
+        // loop, l_j or not w_j, or 0 for states without a successor. When
+        // rounds is 0, no initial state is left
+        struct Exclusion
+        {
+            int goal;
+            std::vector<std::vector<int>> cubes;
+        };
+        std::vector<Exclusion> exclusions;
     };
 
     class Log
@@ -173,7 +185,18 @@ namespace Proofs
         void
         add(const PClause& clause)
         {
+            if (!myPassive.empty() && myPassive.erase(clause->getId()))
+                return;
             myClauses.push_back(clause);
+        }
+
+        // a clause that is not active yet, but that a solver may use. It can
+        // be added again
+        void
+        addPassive(const PClause& clause)
+        {
+            if (myPassive.insert(clause->getId()).second)
+                myClauses.push_back(clause);
         }
 
         // the empty clause
@@ -256,7 +279,7 @@ namespace Proofs
         counting(clauseid_t note, const Counting& counting);
 
         void
-        consequences(clauseid_t note, const std::vector<std::vector<Lit>>& members);
+        consequences(clauseid_t note, const std::vector<RawClause>& members);
 
         // for the writer
         const std::vector<RawClause>& input() const { return myInput; }
@@ -276,6 +299,8 @@ namespace Proofs
         std::map<Lit, std::string> myNames;
 
         std::vector<PClause> myClauses;
+        // those that addPassive has added, and add has not
+        std::unordered_set<clauseid_t> myPassive;
         PClause myContradiction;
         std::vector<std::pair<Lit, Lit>> myWaiting;
         std::vector<Loop> myLoops;

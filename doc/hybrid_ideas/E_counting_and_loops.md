@@ -184,6 +184,9 @@ worked: 1 for 22 formulas, 2 for 18, larger for 2.
 
 ## 8. What to build, and what would refute it
 
+*Since then:* 1 is built (Sections 10 to 13), and 2 to 4 on 26 December 2026, see `J_loop_walk.md`. The test of 2 was passed: the walk
+finds models of amba_cl 15 to 18 in less than a second.
+
 1. **Counting rule.** Counter inside the engine of `inductionrule.h`, frames kept from R to R + 1,
    conclusion with a layered certificate, plus an independent checker (`layers.py` is a start). This
    part has evidence.
@@ -224,7 +227,8 @@ one `friend` line in `inductionrule.h`.
   - `both` runs `late` only if `early` fails.
 - `--counting-budget` (seconds per application, default 10; no limit for `thread` unless given). The
   final check may take as long again.
-- `--counting-max-rounds` (default 8). The bounds tried are R = 1, 2, 4, ... up to this.
+- `--counting-max-rounds` (default 8; since 26 December 2026 1000). The bounds tried are R = 1, 2, 4, ... up to this (since
+  26 December 2026 R = 1, 2, 3, ..., as nothing learned for R is lost for R + 1).
 - `--counting-certificate=FILE`: write the certificate of a successful application.
 
 **What the rule does.**

@@ -1,7 +1,7 @@
 # G. Shorter clauses in place of derived ones
 
 25 December 2026. Continues `F_literal_loops.md`. Marks: **[proved]** short proof given here; **[measured]**;
-**[open]**. Built in and on by default: `--shorten`.
+**[open]**. Built in and on by default: `--shorten` and `--shorten-steps`.
 
 ## 1. In short
 
@@ -10,8 +10,9 @@
   with a few cheap calls. The shorter clause then takes the place of the derived one. [proved, measured]
 - It is a simplification, as forward subsumption resolution is, and changes neither the calculus nor the
   loop rule. Proofs (`--proof`) need nothing new. [proved]
-- It pays only when a step clause is replaced by a **universal** clause or left alone. Shorter step clauses
-  make some loop searches several times harder. [measured]
+- At first it pays only when a step clause is replaced by a **universal** clause or left alone: shorter step
+  clauses make some loop searches several times harder. Once a saturation has become very large, they pay, too
+  (section 6). [measured]
 
 The solver call is the one with which SAT-based provers such as LS4 learn a clause from a state without a
 successor. There it is made for the states that the search for a model runs into. An experiment that did the
@@ -136,9 +137,26 @@ alone. Without shortening it solves 206 of them. [measured]
 the loop searches: `amba_cl/spec_cl_13` needs 6.8 million resolvents instead of 1.7 million, whatever the limit
 of the loop searches. Which literal is left out first makes no difference to this. A few formulas do better with
 them: `chomp-mealy_3` is solved in about a second, and not at all in 10 s without them. **[open]**: a cheap way
-to tell the two cases apart.
+to tell the two cases apart. (Section 6 has one that works in part.)
 
-**In the loop searches.** Here the solver also has the current candidate for the loop, and a clause that follows
+**In the loop searches.** (Since then replaced by a better rule: `H_candidate_loops.md`, section 4.) Here the solver also has the current candidate for the loop, and a clause that follows
 without it can go. That solves 26 of the 29 hardest `genbuf` formulas instead of 13, but it loses formulas in
 other families at every limit on the effort that was tried (from 2 to 20 for each resolvent). The loops found
 need a second solver call in a proof, as those of `--loop-search=frames` do. **[open]**: when to use it.
+
+## 6. Shorter step clauses, but late
+
+`--shorten-steps=N`, by default 200,000: once one saturation of the main clause set has made N resolvents, a step
+clause that does not become universal is made shorter as well. It may lose literals from both parts.
+
+**Lemma 3.** Lemmas 1 and 2 hold for a part `N' or next(M')` of the clause that follows from T(x, y). [proved]
+
+*Proof.* Every two successive states of a model satisfy T, and the new clause subsumes the old one. QED
+
+The reason for waiting: shorter step clauses make the loop searches harder, but a formula whose saturation does not
+end has no loop searches. The effort for them is limited to 3 million plus 2 for each resolvent.
+
+On the 386 formulas of section 5, resolution alone solves 231 instead of 226, and the default 316 instead of 310
+(with a faster index, too); none is lost. The gain is in `chomp-mealy`: `chomp-mealy_3` takes 0.3 s and was not solved in 10 s. [measured]
+All 13,528 formulas: see `H_candidate_loops.md`, section 7. With `--proof`, `trp_check` accepts all proofs, also those
+with shorter step clauses from the start (`--shorten-steps=1`): 1,323 refutations use such clauses. [measured]

@@ -51,7 +51,7 @@ proposition. Their expected output is in the snapshot.
 
 ## Options
 
-`options_check.sh` checks what the snapshot does not cover, in a few seconds:
+`options_check.sh` checks what the snapshot does not cover, in a minute or two:
 the answers with the newer search options, that each of them has an effect,
 refused options, the time limit, and what the lasso search prints. The checks
 that need CaDiCaL are skipped in a build without it.

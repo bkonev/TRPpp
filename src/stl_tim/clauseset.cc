@@ -324,7 +324,6 @@ TRACE(resolutionModule, {
     Passive::push_back(const PClause& pc)
     {
         PassiveBase::insert(pc);
-        mySubsumptionIndex.insert(pc); 
     }
 
     PClause
@@ -332,26 +331,7 @@ TRACE(resolutionModule, {
     {
         PClause c = *begin();
         erase(PassiveBase::begin());
-        mySubsumptionIndex.remove(c);
         return c;
-    }
-
-    clauseid_t
-    Passive::forwardSubsumption(const LiteralRange& clause) const
-    {
-        if(!clause.size())
-            return 0; // it would be pitty to subsume the empty clause :-)
-        clauseid_t result = mySubsumptionIndex.forwardSubsumes(clause);
-
-                            TRACE(resolutionModule, {
-                                if(result)
-                                {
-                                    std::cerr << "clause " ;
-                                    clause.dump(std::cerr);
-                                    std::cerr << " is subsumed by passive clause "  << result << std::endl;
-                                }
-                            });
-        return result;
     }
 
     std::ostream& 
@@ -366,10 +346,6 @@ TRACE(resolutionModule, {
             (*p)->dump(os);
             os << std::endl;
         }
-TRACE(indexModule, {
-        os << "Subsumption Index:  " << std::endl;
-        mySubsumptionIndex.dump(os);
-});
         return os;
     }
     

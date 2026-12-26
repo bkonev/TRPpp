@@ -634,7 +634,7 @@ private:
 // 4. ProofChecker
 // ---------------------------------------------------------------------------
 
-// The invariant: "the propositions introduced by w and k have a fixed meaning,
+// The invariant: "the propositions introduced by w, k and d have a fixed meaning,
 // each defined from the propositions of the problem and those introduced before
 // it. So every model of the problem has exactly one expansion with these
 // meanings, and every fact outside blocks is true in it."
@@ -657,6 +657,7 @@ public:
             else if (word == "i") input();
             else if (word == "w") introduceWaiting();
             else if (word == "k") introduceCounter();
+            else if (word == "d") introduceConjunction();
             else if (word == "a") definition();
             else if (word == "r") propositionalStep(false);
             else if (word == "l") loopRule();
@@ -741,6 +742,7 @@ private:
         char role = 0;      // 'e', 'd', 'q' or 'c' if introduced by a line k,
         std::size_t counter = 0; // the number of that line,
         std::size_t index = 0;   // and j for e_j and d_j, i for c_i, from 0
+        std::size_t conjunction = 0; // if introduced by a line d: its number, from 1
     };
 
     struct Round { int l, w, e, d; };
@@ -858,6 +860,41 @@ private:
             || is(c, 'E', {}, {-w});
     }
 
+    // ----- Conjunctions ----------------------------------------------------
+
+    //     d <p> lits 0
+    // "Its meaning: p holds in a state exactly when all the literals do."
+    void introduceConjunction()
+    {
+        const int p = in_.positive("the number of a new proposition");
+        Literals all;
+        literals(all); // marks them as used, so p cannot be one of them
+        conjunctions_.push_back(all);
+        properties(newProposition(p)).conjunction = conjunctions_.size();
+        in_.endLine();
+    }
+
+    //     a <id> U <-p, l_i> 0
+    //     a <id> U <p, -l_1, ..., -l_k> 0
+    bool isConjunctionFact(const Clause& c)
+    {
+        if (c.kind != 'U') return false;
+        for (int l : c.now) {
+            const std::size_t number = properties(l).conjunction;
+            if (number == 0) continue;
+            const Literals& all = conjunctions_[number - 1];
+            if (l < 0) {
+                for (int k : all)
+                    if (c.now.size() == 2 && is(c, 'U', {l, k}, {})) return true;
+            } else if (c.now.size() == all.size() + 1) {
+                Literals now{l};
+                for (int k : all) now.push_back(-k);
+                if (is(c, 'U', now, {})) return true;
+            }
+        }
+        return false;
+    }
+
     // ----- Counter ---------------------------------------------------------
 
     //     k <R> <l_1> <w_1> <e_1> <d_1> ... <l_m> <w_m> <e_m> <d_m> 0 <q> <c_1> ... <c_R> 0
@@ -965,8 +1002,8 @@ private:
             if (!isWaitingStart(clause_, factOfKind(e, 'E', "the reference at the end")))
                 in_.fail("not the clause D, l, w for the fact " + std::to_string(e) + " and a proposition w introduced for its l: "
                          + text(clause_));
-        } else if (!isWaitingFact(clause_) && !isCounterFact(clause_)) {
-            in_.fail("not one of the facts allowed by a line w or k: " + text(clause_));
+        } else if (!isWaitingFact(clause_) && !isCounterFact(clause_) && !isConjunctionFact(clause_)) {
+            in_.fail("not one of the facts allowed by a line w, k or d: " + text(clause_));
         }
         addFact(id, clause_);
         in_.endLine();
@@ -1310,6 +1347,7 @@ private:
     Facts facts_;
     std::vector<Properties> properties_{Properties()}; // by proposition; 0 is not used
     std::vector<Counter> counters_;
+    std::vector<Literals> conjunctions_;
 
     std::vector<signed char> values_{0, 0};  // by place()
     std::vector<std::size_t> assigned_;      // the places that have a value

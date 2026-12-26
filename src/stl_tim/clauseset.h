@@ -206,6 +206,11 @@ namespace PropositionalProver
 
     typedef std::set<PClause, passiveClauseComparator> PassiveBase;
 
+    // Nobody asks whether a passive clause subsumes a new one: it would be
+    // no longer than the new one, or the same clause and older, so it is
+    // selected first, and then the new one is subsumed by an active clause.
+    // The inferences are the same without the question. It took up to a
+    // third of the time, and few clauses were deleted by it.
     class Passive: public PassiveBase
     {
     public:
@@ -215,23 +220,8 @@ namespace PropositionalProver
         PClause
         select();
 
-        void
-        clear()
-        {
-            PassiveBase::clear();
-            mySubsumptionIndex.clear();
-        }
-
-        // Returns the number of a clause from Passive that subsumes the given 
-        // clause or 0
-        clauseid_t
-        forwardSubsumption(const LiteralRange& clause) const;
-
         std::ostream& 
         dump(std::ostream& os) const;
-
-    private:
-        SubsumptionIndex mySubsumptionIndex;
     }; //class Passive
 } //namespace PropositionalProver
 #endif // __CLAUSESET_H__

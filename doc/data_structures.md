@@ -81,6 +81,32 @@ greatest to the least, and the clauses are found in the same order. New are:
 - *The root* has a place for each literal and a bit matrix that finds the children to visit 64 at a time;
   more than half of all children looked at were children of the root.
 
+**Later changes to the index** (25 December 2026). The inferences are the same.
+- *No index for the passive clauses.* A new clause is tested against the active clauses only; the test against
+  the passive ones, and the removal of passive clauses, saved less than the second index cost.
+- *Literals common to all paths.* Each child also has the signature of the literals that every path below it has,
+  in all and in the next part, and a forward walk skips it if the query lacks one. Rejected before (see below),
+  but step clauses with long next parts are now frequent.
+- *A second trie for next parts.* A node with more than 32 step clauses below it has a trie of their next parts.
+  `lift_9.negated` takes 7.5 s instead of 28.6 s; most formulas gain 5 to 20%. On the 386 formulas of
+  `hybrid_ideas/G_clause_shortening.md`, resolution alone solves 257 instead of 253 in 10 s and needs 369 s instead
+  of 425 s where both answer. Limits of 4, 8 and 16 clauses are slower than 32.
+
+**Inner simplification** (25 December 2026; `InnerSubsumption` in `infer.h`). A selected clause c can have thousands
+of resolvents, and those subsumed by another one are deleted before anything else is done. Comparing them pair by
+pair took half to four fifths of the time on the largest problems (lift, amba, genbuf). Two observations help:
+- *Few resolvents can subsume another one.* Let c' and c'' be the resolvents of c with the active clauses d' and
+  d''. If c' subsumes c'', each literal of d', except the one resolved upon, is in c or in d''. If none were in c, d'
+  would subsume d'', and one of two active clauses is never subsumed by the other. So d' shares a literal with c:
+  only resolvents in which two equal literals have become one need to be tried. One exception follows from
+  backward subsumption, which leaves some step clauses alone when a clause with fewer parts (current, next)
+  subsumes them; such pairs are still compared.
+- *A trie for the rest.* If more than 256 resolvents remain as candidates, they are put in a trie that begins with the
+  rarest literal of each.
+
+The inferences are the same. In 25 s, `amba_cl/spec_cl_8` makes 13.3 million resolvents instead of 2.4 million, and
+`genbuf_cl/spec_cl_16.negated` 12.3 million instead of 2.0 million.
+
 ## Verdicts
 
 | Class or member | Before | Verdict |
@@ -96,8 +122,8 @@ greatest to the least, and the clauses are found in the same order. New are:
 | `SubsumptionIndex` | trie of `std::map` and `std::list` | changed, see above |
 | `ResolutionIndex` | `std::map` of vectors, search from the end | changed: array by literal; the position of a clause is kept in the subsumption index; a removed clause leaves a gap until the iteration is undone |
 | `Active` (undo log) | log of changes, `rollback` | kept; the log now also gives the next loop candidate |
-| `Passive` | `std::set` and an index | kept: at most 3% of the time on any problem, and the order of selection is easy to see |
-| `ClauseSet::saturate` | DISCOUNT loop | kept as it was; the inner simplification works on ranges |
+| `Passive` | `std::set` and an index | kept at first: at most 3% of the time on any problem, and the order of selection is easy to see. The index was removed later |
+| `ClauseSet::saturate` | DISCOUNT loop | kept as it was; the inner simplification works on ranges, and later got an index of its own (see above) |
 | `GenericSymbol` | two `std::map` | changed: `std::unordered_map` and an array |
 | `Statistics`, `TemporalStatistics` | 32-bit counters | changed to `unsigned long`: they overflowed in long runs. Unused operators removed |
 | `compound_container`, `compound_iterator` | general | kept, reduced to what is used |

@@ -59,12 +59,16 @@ R="--no-lasso --counting=off"
 sets=("" "$R" "--loop-conclusion=dfk $R" "$R --FSR"
       "$R --loop-conclusion=pair --relevant-loops=off" "$R --loop-conclusion=both"
       "$R --relevant-loops=lhs" "$R --ordering=degree"
-      "$R --loop-limit=1" "$R --loop-limit=5 --literal-loops=off --relevant-loops=lhs"
+      "$R --loop-limit=1" "$R --saturation-limit=1" "$R --saturation-limit=2 --loop-limit=5 --relevant-loops=off" "$R --loop-limit=5 --literal-loops=off --relevant-loops=lhs"
       "$R --select-by=DFS --induction-candidates=off --induction-aug=off --ordering=input")
 if [[ $cadical == yes ]]; then
     sets+=("$R --induction" "$R --loop-search=frames" "$R --early-loops=off"
            "$R --shorten=off" "$R --early-loops=off --literal-loops=off --induction-candidates=off --induction-aug=off"
+           "$R --candidate-loops=off" "$R --shorten-steps=1"
+           "$R --loop-limit=5 --literal-loops=off --early-loops=off" "$R --loop-limit=20 --relevant-loops=lhs --saturation-limit=2"
+           "$R --candidate-loops=first --early-loops=off --literal-loops=off --shorten-steps=1"
            "--no-lasso --counting=early --induction-candidates=off --induction-aug=off"
+           "--no-lasso --counting=early --loop-walk=only" "--no-lasso --counting=early --loop-walk=off"
            "--no-lasso --counting=late --induction-candidates=off"
           "--no-lasso --counting=late --loop-search=frames --induction --loop-conclusion=single -p")
 fi

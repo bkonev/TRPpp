@@ -299,43 +299,51 @@ int main(int argc, char **argv)
                         });
             return 0;
         }
+        // a model found next to the prover: the answer, unless there
+        // is one already
+        const bool profile = cmdOptions.isProfile();
+        const auto start = std::chrono::steady_clock::now();
+        const auto modelFound = [quiet, profile, start, proofFile, &proofLog](
+                const Proofs::Model& model, const std::string& how)
+            {
+                if (SignalHandling::answered().test_and_set())
+                {
+                    // For a proof, a model is still wanted if the
+                    // prover has said "Satisfiable" after saturation
+                    if (!proofFile.empty() && ModelWanted::byWhom() == ModelWanted::anyone)
+                        ModelWanted::write(proofLog, model, proofFile, quiet);
+                    return;
+                }
+                const double seconds = std::chrono::duration<double>(
+                        std::chrono::steady_clock::now() - start).count();
+                std::cout << "Satisfiable" << std::endl;
+                if (!quiet)
+                {
+                    std::cout << "Elapsed time " << std::fixed << std::setprecision(3)
+                        << seconds << "s" << std::endl;
+                    std::cout << how << std::endl;
+                }
+                if (profile)
+                {
+                    std::cout << "Profile: lasso-length " << model.states.size() << std::endl;
+                }
+                std::cout.flush();
+                if (proofFile.empty())
+                    std::_Exit(0);
+                std::_Exit(Proofs::report("Model", "states", proofFile, quiet, [&]() {
+                            return Proofs::writeModel(proofLog, model, proofFile);
+                        }));
+            };
+        prover.setModelFound(modelFound);
         if (cmdOptions.isLasso())
         {
             lasso.reset(new TemporalProver::LassoSearch(
                         TemporalProver::makeLassoProblem(clauseSet)));
-            const bool profile = cmdOptions.isProfile();
-            const auto start = std::chrono::steady_clock::now();
             const TemporalProver::LassoSearch* const search = lasso.get();
-            lasso->start([quiet, profile, start, search, proofFile, &proofLog](int length, int loop)
+            lasso->start([search, modelFound](int length, int loop)
                 {
-                    if (SignalHandling::answered().test_and_set())
-                    {
-                        // For a proof, a model is still wanted if the
-                        // prover has said "Satisfiable" after saturation
-                        if (!proofFile.empty() && ModelWanted::byWhom() == ModelWanted::anyone)
-                            ModelWanted::write(proofLog, search->getModel(), proofFile, quiet);
-                        return;
-                    }
-                    const double seconds = std::chrono::duration<double>(
-                            std::chrono::steady_clock::now() - start).count();
-                    std::cout << "Satisfiable" << std::endl;
-                    if (!quiet)
-                    {
-                        std::cout << "Elapsed time " << std::fixed << std::setprecision(3)
-                            << seconds << "s" << std::endl;
-                        std::cout << "Lasso search: model of length " << length
-                            << ", loop from state " << loop << std::endl;
-                    }
-                    if (profile)
-                    {
-                        std::cout << "Profile: lasso-length " << length << std::endl;
-                    }
-                    std::cout.flush();
-                    if (proofFile.empty())
-                        std::_Exit(0);
-                    std::_Exit(Proofs::report("Model", "states", proofFile, quiet, [&]() {
-                                return Proofs::writeModel(proofLog, search->getModel(), proofFile);
-                            }));
+                    modelFound(search->getModel(), "Lasso search: model of length "
+                            + std::to_string(length) + ", loop from state " + std::to_string(loop));
                 });
         }
 #endif

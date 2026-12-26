@@ -223,6 +223,14 @@ TRPPPOptions::TRPPPOptions(int argc, char** argv)
         reportFailure("--counting-max-rounds must be at least 1\n");
     }
     myCountingMaxRounds = static_cast<unsigned long>(args_info.counting_max_rounds_arg);
+    const std::string loopWalk = args_info.loop_walk_given && args_info.loop_walk_arg
+        ? args_info.loop_walk_arg : "on";
+    if(loopWalk != "on" && loopWalk != "off" && loopWalk != "only")
+    {
+        reportFailure("Illegal value for the \"loop-walk\" option: " + loopWalk + "\n");
+    }
+    myLoopWalk = (loopWalk != "off");
+    myLoopWalkOnly = (loopWalk == "only");
     if(args_info.proof_given)
     {
         myProofFile = args_info.proof_arg;
@@ -338,6 +346,43 @@ TRPPPOptions::TRPPPOptions(int argc, char** argv)
             reportFailure("--early-loops needs --literal-loops\n");
         }
     }
+    // as for the literal loops
+#ifdef TRP_HAVE_CADICAL
+    myCandidateLoops = singleConclusion ? CandidateLoopsUse::on : CandidateLoopsUse::off;
+#else
+    myCandidateLoops = CandidateLoopsUse::off;
+#endif
+    if(args_info.candidate_loops_given)
+    {
+        // without a value: on
+        const std::string value(args_info.candidate_loops_arg ? args_info.candidate_loops_arg : "on");
+        if(value == "on")
+        {
+            myCandidateLoops = CandidateLoopsUse::on;
+        }
+        else if(value == "first")
+        {
+            myCandidateLoops = CandidateLoopsUse::first;
+        }
+        else if(value == "off")
+        {
+            myCandidateLoops = CandidateLoopsUse::off;
+        }
+        else
+        {
+            reportFailure("Illegal value for the \"candidate-loops\" option: " + value + "\n");
+        }
+#ifndef TRP_HAVE_CADICAL
+        if(myCandidateLoops != CandidateLoopsUse::off)
+        {
+            reportFailure("--candidate-loops needs a TRP++ built with CaDiCaL\n");
+        }
+#endif
+        if(myCandidateLoops != CandidateLoopsUse::off && !singleConclusion)
+        {
+            reportFailure("--candidate-loops needs --loop-conclusion=single or both\n");
+        }
+    }
 #ifdef TRP_HAVE_CADICAL
     myShorten = true;
 #else
@@ -359,11 +404,51 @@ TRPPPOptions::TRPPPOptions(int argc, char** argv)
         }
 #endif
     }
+    if(args_info.shorten_steps_arg < 0)
+    {
+        reportFailure("--shorten-steps must not be negative\n");
+    }
+    myShortenSteps = static_cast<unsigned long>(args_info.shorten_steps_arg);
+    myShortenCandidates = myShorten && myCandidateLoops != CandidateLoopsUse::off;
+    if(args_info.shorten_candidates_given)
+    {
+        // without a value: on
+        const std::string value(args_info.shorten_candidates_arg ? args_info.shorten_candidates_arg : "on");
+        if(value != "on" && value != "off")
+        {
+            reportFailure("Illegal value for the \"shorten-candidates\" option: " + value + "\n");
+        }
+        myShortenCandidates = (value == "on");
+        if(myShortenCandidates && myCandidateLoops == CandidateLoopsUse::off)
+        {
+            reportFailure("--shorten-candidates needs --candidate-loops\n");
+        }
+    }
+    myPartialLists = myCandidateLoops != CandidateLoopsUse::off;
+    if(args_info.partial_lists_given)
+    {
+        // without a value: on
+        const std::string value(args_info.partial_lists_arg ? args_info.partial_lists_arg : "on");
+        if(value != "on" && value != "off")
+        {
+            reportFailure("Illegal value for the \"partial-lists\" option: " + value + "\n");
+        }
+        myPartialLists = (value == "on");
+        if(myPartialLists && myCandidateLoops == CandidateLoopsUse::off)
+        {
+            reportFailure("--partial-lists needs --candidate-loops\n");
+        }
+    }
     if(args_info.loop_limit_arg < 0)
     {
         reportFailure("--loop-limit must not be negative\n");
     }
     myLoopLimit = static_cast<unsigned long>(args_info.loop_limit_arg);
+    if(args_info.saturation_limit_arg < 0)
+    {
+        reportFailure("--saturation-limit must not be negative\n");
+    }
+    mySaturationLimit = static_cast<unsigned long>(args_info.saturation_limit_arg);
 
     std::string relevantLoops("candidates");
     if(args_info.relevant_loops_given)
