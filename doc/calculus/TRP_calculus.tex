@@ -308,7 +308,8 @@ is $\lnot s\lor b$, with (11) it is $\lnot s$, and with (1) we have the empty cl
 
 \begin{origin}
 In Fisher's rule \cite{Fis91,FDP01} the conclusion is a formula with \emph{unless}, which is then written as several
-clauses. In the simplified calculus \cite{DFK02} a loop for an unconditional eventuality $\sometime g$ gives the one
+clauses. (Early versions of the rule had a second conclusion. Dixon \cite{Dix97} notes that it is not needed for
+completeness.) In the simplified calculus \cite{DFK02} a loop for an unconditional eventuality $\sometime g$ gives the one
 universal clause that excludes the loop, and conditional eventualities are reduced to unconditional ones with a
 proposition like $\w_l$. The rule above is this one, applied to the eventuality $\sometime\lnot\w_l$: a loop for $l$
 among the waiting states is a set in which $\w_l$ stays true for ever. What the older forms conclude follows from its
@@ -426,8 +427,12 @@ Without this, many searches end with a loop that is correct but tells us nothing
 quarters of the searches that find a loop, and saves about 9\% of the time.
 
 \begin{origin}
-This particular test is ours, as far as we know. The aim is older: Dixon has a paper on removing irrelevant
-information from temporal resolution \cite{Dix97}, which we could not get hold of.
+This particular test is ours, as far as we know, but the aim is older. Dixon \cite{Dix97} deletes step clauses that cannot
+be part of a loop for $l$, before the search for it begins. These are the clauses with $\lnot l$ in the present part or $l$ in the
+next one, and then, again and again, those with a literal that has no counterpart in the clauses that are left. That
+method looks at where literals occur and removes premises of the search. Our test looks at what is known about the waiting states and
+removes results. They meet in one case: a candidate that contains $\lnot l$ is a tautology for our test, and the clauses it comes from
+include one that Dixon deletes.
 \end{origin}
 
 \subsection{Loops made of single literals}
@@ -897,7 +902,7 @@ Idea & Known from & What \trp{} 3 adds\\
 \midrule
 clauses, step resolution, waiting propositions & Fisher \cite{Fis91}; Fisher, Dixon, Peim \cite{FDP01} & nothing\\
 loop rule with one conclusion & Degtyarev, Fisher, Konev \cite{DFK02} & applied to ``not waiting''\\
-breadth-first loop search & Dixon \cite{Dix98}; Hustadt, Konev \cite{HK04} & restriction to waiting states\\
+breadth-first loop search & Dixon \cite{Dix97,Dix98}; Hustadt, Konev \cite{HK04} & restriction to waiting states\\
 loops of literals and of candidates & pattern: van Eijk \cite{Eij00}, Houdini \cite{FL01}; SAT solver for temporal premises: Williams, Konev \cite{WK13} & \emph{use for loops}; shorter candidates; unfinished iterations\\
 limits for loop searches & folklore; Luby and others \cite{LSZ93} & a schedule with two bounds\\
 order of propositions & Davis, Putnam \cite{DP60}; Rish, Dechter \cite{RD00}; Eén, Biere \cite{EB05} & nothing but the choice\\
@@ -987,7 +992,7 @@ Section & Option & Source file (in \file{src}) & Note\\
 \bibitem[CIMMN11]{CIMMN11} H. Chockler, A. Ivrii, A. Matsliah, S. Moran, Z. Nevo. Incremental formal verification of hardware. \emph{FMCAD 2011}.
 \bibitem[CS12]{CS12} K. Claessen, N. Sörensson. A liveness checking algorithm that counts. \emph{FMCAD 2012}, pp. 52--59.
 \bibitem[DFK02]{DFK02} A. Degtyarev, M. Fisher, B. Konev. A simplified clausal resolution procedure for propositional linear-time temporal logic. \emph{TABLEAUX 2002}, LNCS 2381, pp. 85--99.
-\bibitem[Dix97]{Dix97} C. Dixon. Temporal resolution: removing irrelevant information. \emph{TIME 1997}.
+\bibitem[Dix97]{Dix97} C. Dixon. Temporal resolution: removing irrelevant information. \emph{TIME 1997}, IEEE, pp. 4--11.
 \bibitem[Dix98]{Dix98} C. Dixon. Temporal resolution using a breadth-first search algorithm. \emph{Annals of Mathematics and Artificial Intelligence} 22:87--115, 1998.
 \bibitem[DL22]{DL22} A. Duret-Lutz et al. From Spot 2.0 to Spot 2.10: what's new? \emph{CAV 2022}, LNCS 13372, pp. 174--187.
 \bibitem[DKS97]{DKS97} J. Denzinger, M. Kronenburg, S. Schulz. DISCOUNT: a distributed and learning equational prover. \emph{Journal of Automated Reasoning} 18(2):189--198, 1997.
