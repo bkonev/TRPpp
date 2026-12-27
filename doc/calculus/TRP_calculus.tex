@@ -427,12 +427,15 @@ Without this, many searches end with a loop that is correct but tells us nothing
 quarters of the searches that find a loop, and saves about 9\% of the time.
 
 \begin{origin}
-This particular test is ours, as far as we know, but the aim is older. Dixon \cite{Dix97} deletes step clauses that cannot
-be part of a loop for $l$, before the search for it begins. These are the clauses with $\lnot l$ in the present part or $l$ in the
-next one, and then, again and again, those with a literal that has no counterpart in the clauses that are left. That
-method looks at where literals occur and removes premises of the search. Our test looks at what is known about the waiting states and
-removes results. They meet in one case: a candidate that contains $\lnot l$ is a tautology for our test, and the clauses it comes from
-include one that Dixon deletes.
+Sparing a loop search what it cannot use has already been explored by Dixon \cite{Dix97}, who shortens the clause set: step
+clauses that cannot be part of a loop for $l$ are deleted before the search for it begins. These are the clauses with $\lnot l$ in the
+present part or $l$ in the next one, and then, again and again, those with a literal that has no counterpart in the clauses that are left.
+
+\trp{} uses a different version, which is ours, as far as we know. Dixon's method looks at where literals occur and removes premises of
+the search. Our test looks at what is known about the waiting states and removes results. They meet in one case: a candidate that
+contains $\lnot l$ is a tautology for our test, and the clauses it comes from include one that Dixon deletes. In our experiments,
+with the deletion adapted to ordered resolution, the version used here saved more time, and using both brought no measurable
+further gain.
 \end{origin}
 
 \subsection{Loops made of single literals}
@@ -575,7 +578,9 @@ Replacing a clause by a part of it that a SAT solver proves is Korovin's \emph{g
 iProver \cite{Kor08} and also used in Vampire \cite{RS17}. SAT solvers do a similar thing to their own clauses, called
 vivification \cite{PHS08}. The question asked here, about a state \emph{and its successor}, is the one with which IC3
 \cite{Bra11} and SAT-based temporal provers learn clauses from a state that leads nowhere. What we add is the
-combination: global subsumption for temporal clauses, with the next moment taken into account.
+combination: global subsumption for temporal clauses, with the next moment taken into account. In temporal resolution, Dixon
+\cite{Dix97} had already shortened the clause set, by deleting whole clauses before a loop search (Section~\ref{sec:relevant}).
+Here the clauses stay and lose literals.
 \end{origin}
 
 \subsection{Not saturating too much}
