@@ -809,7 +809,9 @@ Theorem~\ref{thm:complete} shows how: go from goal to goal, and never look back.
 \begin{origin}
 Propositional steps with hints are those of the LRAT format for SAT solvers \cite{CHHKS17}. CaDiCaL's record of repeated calls is in the format LIDRUP \cite{FPFB24}. Schuppan
 \cite{Sch16} already extracted the used part of a \trp{} refutation, in order to explain why a specification is contradictory. Certified liveness proofs were known in
-model checking: by Kuismin and Heljanko \cite{KH13}, by Griggio, Roveri and Tonetta for $k$-liveness \cite{GRT18,GRT21}, and by Sindoni and others for rlive \cite{SGT25}. Building models from
+model checking: by Kuismin and Heljanko \cite{KH13}, by Griggio, Roveri and Tonetta for $k$-liveness \cite{GRT18,GRT21}, and by Sindoni and others for rlive \cite{SGT25}. Froleyks, Yu, Bogaerts, Biere and
+Heljanko \cite{FYBBH26} give one format of certificates for circuits that covers $k$-liveness, rlive and the reduction of liveness to safety, and check a certificate with a fixed number
+of calls to a SAT solver. Building models from
 saturated temporal clauses is Ludwig and Hustadt's idea \cite{LH09}; our construction asks a SAT solver for the way from goal to goal.
 \end{origin}
 
@@ -906,7 +908,7 @@ lasso search & Biere and others \cite{BCCZ99} & nothing\\
 counting & Claessen, Sörensson \cite{CS12}; layers: \cite{GRT18,SGT25} & translation into loops; \emph{loops lower the bound}\\
 loop walk & rlive \cite{XCGL24}; as a rule: \cite{SGT25} & \emph{several conditional goals}; refutations in the calculus\\
 reachability & IC3 \cite{Bra11,EMB11,HBS13} & version for clause sets\\
-proofs & LRAT \cite{CHHKS17}; \cite{Sch16,GRT21,SGT25} & format and checker for temporal resolution\\
+proofs & LRAT \cite{CHHKS17}; \cite{Sch16,GRT21,SGT25,FYBBH26} & format and checker for temporal resolution\\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -997,6 +999,7 @@ Section & Option & Source file (in \file{src}) & Note\\
 \bibitem[Fis91]{Fis91} M. Fisher. A resolution method for temporal logic. \emph{IJCAI 1991}, pp. 99--103.
 \bibitem[FL01]{FL01} C. Flanagan, K. R. M. Leino. Houdini, an annotation assistant for ESC/Java. \emph{FME 2001}, LNCS 2021.
 \bibitem[FPFB24]{FPFB24} K. Fazekas, F. Pollitt, M. Fleury, A. Biere. Certifying incremental SAT solving. \emph{LPAR 2024}, EPiC Series in Computing 100, pp. 321--340.
+\bibitem[FYBBH26]{FYBBH26} N. Froleyks, E. Yu, B. Bogaerts, A. Biere, K. Heljanko. Liveness proofs for hardware model checking. \emph{CAV 2026}.
 \bibitem[GFD02]{GFD02} M. C. Fernández Gago, M. Fisher, C. Dixon. Algorithms for guiding clausal temporal resolution. \emph{KI 2002}, LNAI 2479, pp. 235--249.
 \bibitem[GGMV24]{GGMV24} L. Geatti, N. Gigante, A. Montanari, G. Venturato. SAT meets tableaux for linear temporal logic satisfiability. \emph{Journal of Automated Reasoning}, 2024.
 \bibitem[GHLNO13]{GHLNO13} J. Gaintzarain, M. Hermo, P. Lucio, M. Navarro, F. Orejas. Invariant-free clausal temporal resolution. \emph{Journal of Automated Reasoning}, 2013 (online 2011).
